@@ -6,6 +6,7 @@ history.replaceState(null, '', location.pathname);
 const $ = (id) => document.getElementById(id);
 let selected = null;
 let shown = '';
+let listed = '';
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -56,14 +57,16 @@ function row(flow) {
 
 async function refresh() {
   const flows = await api('GET', `/api/flows?q=${encodeURIComponent($('search').value)}`);
-  $('flows').replaceChildren(...flows.map(row));
+  const next = JSON.stringify(flows);
+  if (next !== listed) $('flows').replaceChildren(...flows.map(row));
+  listed = next;
   const current = flows.find((f) => f.id === selected);
   // Re-render details only on state changes so edits in progress are not overwritten.
   if (current && `${current.id}${current.state}${current.status}` !== shown) await select(selected);
 }
 
 function show(...nodes) {
-  $('detail').replaceChildren(...nodes);
+  $('detail').replaceChildren(...nodes.filter(Boolean));
 }
 
 function field(label, value, rows = 1) {

@@ -26,3 +26,4 @@ label > input, textarea { display: block; width: 100%; font-family: ui-monospace
 .flag { display: inline-block; margin-right: 8px; }
 button { margin-right: 6px; }
 ul { padding-left: 16px; }
+.flag > input { display: inline; width: auto; }
