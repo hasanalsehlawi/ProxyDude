@@ -8,6 +8,44 @@ pub struct Rules {
     pub map_local: Vec<MapLocal>,
     pub map_remote: Vec<MapRemote>,
     pub breakpoints: Vec<Breakpoint>,
+    /// URL patterns answered with 403.
+    pub block: Vec<String>,
+    /// When not empty, only matching URLs are recorded; the rest pass through.
+    pub allow: Vec<String>,
+    pub throttles: Vec<Throttle>,
+    pub dns: Vec<Dns>,
+    pub scripts: Vec<Script>,
+    pub reverse: Vec<Reverse>,
+    /// `http://host:port` or `socks5://host:port`; empty for a direct connection.
+    pub upstream: String,
+    /// Port of the local SOCKS5 server; 0 is off.
+    pub socks_port: u16,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Throttle {
+    pub pattern: String,
+    pub latency_ms: u64,
+    /// Download speed in kilobits per second; 0 is unlimited.
+    pub kbps: u64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Dns {
+    pub host: String,
+    pub address: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Script {
+    pub pattern: String,
+    pub code: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Reverse {
+    pub port: u16,
+    pub target: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -37,6 +75,10 @@ impl Rules {
             Err(e) => Err(e),
         }
     }
+}
+
+pub fn any(patterns: &[String], url: &str) -> bool {
+    patterns.iter().any(|p| matches(p, url))
 }
 
 /// Case-insensitive glob where `*` matches any run of characters.

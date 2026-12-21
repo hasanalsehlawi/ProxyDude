@@ -1,7 +1,9 @@
 use crate::{
     Shared,
     flow::{Edit, Flow, Headers, Message, Paused, State, decode_body, now},
-    rules::matches,
+    net::dial,
+    rules::{Rules, any, matches},
+    script,
     tee::tee,
 };
 use http_body_util::{BodyExt, Limited};
@@ -16,7 +18,13 @@ use hudsucker::{
     },
     tokio_tungstenite::tungstenite,
 };
-use std::{net::SocketAddr, path::Path, sync::Arc};
+use hudsucker::{
+    futures::{StreamExt, stream},
+    hyper::{self, body::Bytes, http::request::Parts, http::response::Parts as ResponseParts},
+};
+use hyper_util::rt::TokioIo;
+use serde_json::json;
+use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};
 
 const EDIT_LIMIT: usize = 10 * 1024 * 1024;
 
@@ -25,6 +33,10 @@ pub struct Handler {
     shared: Arc<Shared>,
     flow: u64,
     response_breakpoint: bool,
+    /// Download limit for this response, in kbps.
+    limit: u64,
+    /// Method and URL of the request, for response rules.
+    sent: (String, String),
 }
 
 fn to_pairs(headers: &HeaderMap) -> Headers {
@@ -119,12 +131,115 @@ fn map_remote(uri: &Uri, target: &str) -> Result<Uri, String> {
     Uri::from_parts(parts).map_err(|e| e.to_string())
 }
 
+/// Applies the edited request line, headers and body.
+fn edit_request(
+    parts: &mut Parts,
+    original: Vec<u8>,
+    shown: Option<String>,
+    edit: Edit,
+) -> Result<Body, String> {
+    if let Some(method) = edit.method {
+        parts.method = method.parse().map_err(|_| "invalid method")?;
+    }
+    if let Some(url) = edit.url {
+        parts.uri = url.parse().map_err(|_| "invalid URL")?;
+    }
+    if let Some(headers) = edit.headers {
+        parts.headers = to_map(&headers)?;
+    }
+    Ok(rebody(&mut parts.headers, original, shown, edit.body))
+}
+
+fn edit_response(
+    parts: &mut ResponseParts,
+    original: Vec<u8>,
+    shown: Option<String>,
+    edit: Edit,
+) -> Result<Body, String> {
+    if let Some(status) = edit.status {
+        parts.status = StatusCode::from_u16(status).map_err(|_| "invalid status")?;
+    }
+    if let Some(headers) = edit.headers {
+        parts.headers = to_map(&headers)?;
+    }
+    Ok(rebody(&mut parts.headers, original, shown, edit.body))
+}
+
+/// Runs the matching scripts' `function` on the message, one after another.
+async fn scripted(
+    rules: &Rules,
+    url: &str,
+    function: &'static str,
+    args: serde_json::Value,
+) -> Result<Option<Edit>, String> {
+    let codes: Vec<String> = rules
+        .scripts
+        .iter()
+        .filter(|s| matches(&s.pattern, url))
+        .map(|s| s.code.clone())
+        .collect();
+    if codes.is_empty() {
+        return Ok(None);
+    }
+    tokio::task::spawn_blocking(move || {
+        let (mut args, mut result) = (args, None);
+        for code in codes {
+            if let Some(edit) = script::run(&code, function, args.clone())? {
+                let message = &mut args[0];
+                if let Some(method) = &edit.method {
+                    message["method"] = json!(method);
+                }
+                if let Some(url) = &edit.url {
+                    message["url"] = json!(url);
+                }
+                if let Some(status) = edit.status {
+                    message["status"] = json!(status);
+                }
+                if let Some(headers) = &edit.headers {
+                    message["headers"] = script::header_object(headers);
+                }
+                if let Some(body) = &edit.body {
+                    message["body"] = json!(body);
+                }
+                result = Some(edit);
+            }
+        }
+        // Later scripts see earlier edits, so the final message is the answer.
+        Ok(result.map(|_| script::edit_of(&args[0])))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Slows a body down to `kbps` kilobits per second.
+fn throttle(body: Body, kbps: u64) -> Body {
+    let rate = (kbps.saturating_mul(1000) / 8).max(1);
+    let chunk = (rate / 10).max(1) as usize;
+    let state = (body.into_data_stream(), Bytes::new());
+    Body::from_stream(stream::unfold(
+        state,
+        move |(mut body, mut rest)| async move {
+            while rest.is_empty() {
+                match body.next().await? {
+                    Ok(data) => rest = data,
+                    Err(e) => return Some((Err(e), (body, rest))),
+                }
+            }
+            let part = rest.split_to(chunk.min(rest.len()));
+            tokio::time::sleep(Duration::from_secs_f64(part.len() as f64 / rate as f64)).await;
+            Some((Ok(part), (body, rest)))
+        },
+    ))
+}
+
 impl Handler {
     pub fn new(shared: Arc<Shared>) -> Self {
         Self {
             shared,
             flow: 0,
             response_breakpoint: false,
+            limit: 0,
+            sent: Default::default(),
         }
     }
 
@@ -143,7 +258,7 @@ impl Handler {
         mut req: Request<Body>,
     ) -> RequestOrResponse {
         if req.method() == Method::CONNECT {
-            return req.into();
+            return self.connect(req).await;
         }
         let uri = req.uri().clone();
         let Some(host) = uri.host() else {
@@ -166,6 +281,12 @@ impl Handler {
         for name in ["proxy-connection", "proxy-authorization"] {
             req.headers_mut().remove(name);
         }
+        let rules = self.shared.rules();
+        let url = uri.to_string();
+        let blocked = any(&rules.block, &url);
+        if !blocked && !rules.allow.is_empty() && !any(&rules.allow, &url) {
+            return req.into();
+        }
         self.flow = self.shared.store.add(Flow {
             time: now(),
             method: req.method().to_string(),
@@ -173,6 +294,23 @@ impl Handler {
             req_headers: to_pairs(req.headers()),
             ..Flow::default()
         });
+
+        if blocked {
+            self.shared
+                .store
+                .update(self.flow, |f| f.status = Some(403));
+            self.shared.store.finish(self.flow, Some("blocked".into()));
+            return reply(
+                StatusCode::FORBIDDEN,
+                "text/plain",
+                b"ProxyDude: blocked".to_vec(),
+            )
+            .into();
+        }
+        if let Some(rule) = rules.throttles.iter().find(|t| matches(&t.pattern, &url)) {
+            self.limit = rule.kbps;
+            tokio::time::sleep(Duration::from_millis(rule.latency_ms.min(60_000))).await;
+        }
 
         if req
             .headers()
@@ -200,6 +338,57 @@ impl Handler {
         }
     }
 
+    /// Hosts in the SSL list are left to hudsucker to decrypt; others are tunnelled here.
+    async fn connect(&mut self, mut req: Request<Body>) -> RequestOrResponse {
+        let Some(authority) = req.uri().authority().cloned() else {
+            return reply(StatusCode::BAD_REQUEST, "text/plain", Vec::new()).into();
+        };
+        let host = authority
+            .host()
+            .trim_start_matches('[')
+            .trim_end_matches(']');
+        let port = authority.port_u16().unwrap_or(443);
+        let rules = self.shared.rules();
+        let urls = [
+            format!("https://{}/", authority.host()),
+            format!("https://{authority}/"),
+        ];
+        let blocked = urls.iter().any(|u| any(&rules.block, u));
+        if !blocked && any(&rules.ssl_hosts, host) {
+            return req.into();
+        }
+        let visible =
+            blocked || rules.allow.is_empty() || urls.iter().any(|u| any(&rules.allow, u));
+        let flow = Flow {
+            time: now(),
+            method: "CONNECT".into(),
+            url: format!("https://{authority}"),
+            req_headers: to_pairs(req.headers()),
+            state: State::Tunnel,
+            ..Flow::default()
+        };
+        self.flow = if visible {
+            self.shared.store.add(flow)
+        } else {
+            0
+        };
+        if blocked {
+            self.shared.store.finish(self.flow, Some("blocked".into()));
+            return reply(StatusCode::FORBIDDEN, "text/plain", Vec::new()).into();
+        }
+        let mut remote = match dial(&rules, host, port).await {
+            Ok(remote) => remote,
+            Err(e) => return self.fail(e.to_string()).into(),
+        };
+        tokio::spawn(async move {
+            if let Ok(upgraded) = hyper::upgrade::on(&mut req).await {
+                let _ =
+                    tokio::io::copy_bidirectional(&mut TokioIo::new(upgraded), &mut remote).await;
+            }
+        });
+        Response::new(Body::empty()).into()
+    }
+
     async fn forward(&mut self, req: Request<Body>) -> Result<RequestOrResponse, String> {
         let store = &self.shared.store;
         let id = self.flow;
@@ -213,6 +402,18 @@ impl Handler {
         self.response_breakpoint = stops.iter().any(|b| b.response);
         let (mut parts, mut body) = req.into_parts();
 
+        if rules.scripts.iter().any(|s| matches(&s.pattern, &url)) {
+            let original = read_all(body).await?;
+            let headers = to_pairs(&parts.headers);
+            let shown = decode_body(&original, &headers);
+            let message = json!([{ "method": parts.method.as_str(), "url": url,
+                "headers": script::header_object(&headers), "body": shown }]);
+            let edit = scripted(&rules, &url, "onRequest", message)
+                .await?
+                .unwrap_or_default();
+            body = edit_request(&mut parts, original, shown, edit)?;
+        }
+
         if stops.iter().any(|b| b.request) {
             let original = read_all(body).await?;
             let headers = to_pairs(&parts.headers);
@@ -220,31 +421,23 @@ impl Handler {
             let paused = Paused {
                 phase: "request",
                 method: parts.method.to_string(),
-                url,
+                url: parts.uri.to_string(),
                 status: None,
                 headers,
                 body: shown.clone(),
             };
-            let edit: Edit = store.pause(id, paused).await;
+            let edit = store.pause(id, paused).await;
             if edit.abort {
                 return Err("aborted at breakpoint".into());
             }
-            if let Some(method) = edit.method {
-                parts.method = method.parse().map_err(|_| "invalid method")?;
-            }
-            if let Some(next) = edit.url {
-                parts.uri = next.parse().map_err(|_| "invalid URL")?;
-            }
-            if let Some(headers) = edit.headers {
-                parts.headers = to_map(&headers)?;
-            }
-            body = rebody(&mut parts.headers, original, shown, edit.body);
-            store.update(id, |f| {
-                f.method = parts.method.to_string();
-                f.url = parts.uri.to_string();
-                f.req_headers = to_pairs(&parts.headers);
-            });
+            body = edit_request(&mut parts, original, shown, edit)?;
         }
+        store.update(id, |f| {
+            f.method = parts.method.to_string();
+            f.url = parts.uri.to_string();
+            f.req_headers = to_pairs(&parts.headers);
+        });
+        self.sent = (parts.method.to_string(), parts.uri.to_string());
 
         let url = parts.uri.to_string();
         if let Some(rule) = rules.map_local.iter().find(|r| matches(&r.pattern, &url)) {
@@ -275,6 +468,28 @@ impl Handler {
         let id = self.flow;
         let (mut parts, mut body) = res.into_parts();
 
+        let rules = self.shared.rules();
+        let (method, url) = self.sent.clone();
+        if rules.scripts.iter().any(|s| matches(&s.pattern, &url)) {
+            let original = match read_all(body).await {
+                Ok(bytes) => bytes,
+                Err(error) => return self.fail(error),
+            };
+            let headers = to_pairs(&parts.headers);
+            let shown = decode_body(&original, &headers);
+            let message = json!([
+                { "status": parts.status.as_u16(), "headers": script::header_object(&headers), "body": shown },
+                { "method": method, "url": url },
+            ]);
+            let edit = scripted(&rules, &url, "onResponse", message).await;
+            body = match edit
+                .and_then(|e| edit_response(&mut parts, original, shown, e.unwrap_or_default()))
+            {
+                Ok(body) => body,
+                Err(error) => return self.fail(error),
+            };
+        }
+
         if self.response_breakpoint {
             let original = match read_all(body).await {
                 Ok(bytes) => bytes,
@@ -294,19 +509,10 @@ impl Handler {
             if edit.abort {
                 return self.fail("aborted at breakpoint".into());
             }
-            if let Some(status) = edit.status {
-                match StatusCode::from_u16(status) {
-                    Ok(status) => parts.status = status,
-                    Err(_) => return self.fail("invalid status".into()),
-                }
-            }
-            if let Some(headers) = edit.headers {
-                match to_map(&headers) {
-                    Ok(map) => parts.headers = map,
-                    Err(error) => return self.fail(error),
-                }
-            }
-            body = rebody(&mut parts.headers, original, shown, edit.body);
+            body = match edit_response(&mut parts, original, shown, edit) {
+                Ok(body) => body,
+                Err(error) => return self.fail(error),
+            };
         }
 
         self.shared.store.update(id, |f| {
@@ -321,6 +527,11 @@ impl Handler {
             });
             shared.store.finish(id, error);
         });
+        let body = if self.limit > 0 {
+            throttle(body, self.limit)
+        } else {
+            body
+        };
         Response::from_parts(parts, body)
     }
 }
@@ -343,30 +554,6 @@ impl HttpHandler for Handler {
             .map(|e| format!(": {e}"))
             .unwrap_or_default();
         self.fail(format!("{err}{cause}"))
-    }
-
-    async fn should_intercept_connect(&mut self, _ctx: &HttpContext, req: &Request<Body>) -> bool {
-        let Some(host) = req.uri().host() else {
-            return false;
-        };
-        let host = host.trim_start_matches('[').trim_end_matches(']');
-        let listed = self
-            .shared
-            .rules()
-            .ssl_hosts
-            .iter()
-            .any(|p| matches(p, host));
-        if !listed {
-            self.shared.store.add(Flow {
-                time: now(),
-                method: "CONNECT".into(),
-                url: format!("https://{}", req.uri()),
-                req_headers: to_pairs(req.headers()),
-                state: State::Tunnel,
-                ..Flow::default()
-            });
-        }
-        listed
     }
 }
 

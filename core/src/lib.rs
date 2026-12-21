@@ -2,7 +2,10 @@ mod ca;
 pub mod flow;
 mod handler;
 mod har;
+mod net;
 pub mod rules;
+mod script;
+mod serve;
 mod store;
 mod sysproxy;
 mod tee;
@@ -13,7 +16,7 @@ use http_body_util::BodyExt;
 use hudsucker::{
     Body, Proxy, RequestOrResponse,
     hyper::{
-        Method, Request, Uri,
+        Method, Request, Response, Uri,
         header::{CONTENT_LENGTH, TRANSFER_ENCODING},
     },
     rustls::{ClientConfig, RootCertStore, crypto::aws_lc_rs, pki_types::CertificateDer},
@@ -25,13 +28,14 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     fs, io,
-    net::{Ipv4Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, Mutex, RwLock},
 };
 use store::Store;
+use tokio::{net::TcpListener, runtime::Handle, task::JoinHandle};
 
 pub struct Shared {
     store: Store,
@@ -47,13 +51,30 @@ impl Shared {
     }
 }
 
-type HttpsConnector =
-    hyper_rustls::HttpsConnector<hyper_util::client::legacy::connect::HttpConnector>;
+type HttpsConnector = hyper_rustls::HttpsConnector<net::Dialer>;
+
+/// Runs one request that did not come through hudsucker (composer, reverse proxy).
+async fn perform(
+    mut handler: Handler,
+    client: Client<HttpsConnector, Body>,
+    request: Request<Body>,
+) -> Response<Body> {
+    match handler.request(None, request).await {
+        RequestOrResponse::Response(response) => response,
+        RequestOrResponse::Request(request) => match client.request(request).await {
+            Ok(response) => handler.response(response.map(Body::from)).await,
+            Err(e) => handler.fail(e.to_string()),
+        },
+    }
+}
 
 pub struct Engine {
     shared: Arc<Shared>,
     client: Client<HttpsConnector, Body>,
     dir: PathBuf,
+    /// Reverse proxy and SOCKS listeners by (port, is SOCKS).
+    listeners: Mutex<HashMap<(u16, bool), JoinHandle<()>>>,
+    runtime: Handle,
 }
 
 fn summary(f: &Flow) -> Value {
@@ -83,20 +104,20 @@ impl Engine {
             .map_err(io::Error::other)?
             .with_root_certificates(roots)
             .with_no_client_auth();
-        let https = hyper_rustls::HttpsConnectorBuilder::new()
-            .with_tls_config(tls.clone())
-            .https_or_http()
-            .enable_http1()
-            .enable_http2()
-            .build();
-
-        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
         let shared = Arc::new(Shared {
             store: Store::default(),
             rules: RwLock::new(Arc::new(Rules::load(&dir.join("rules.json"))?)),
             sockets: Mutex::default(),
             port: listener.local_addr()?.port(),
         });
+        let https = hyper_rustls::HttpsConnectorBuilder::new()
+            .with_tls_config(tls.clone())
+            .https_or_http()
+            .enable_http1()
+            .enable_http2()
+            .wrap_connector(net::Dialer(shared.clone()));
+
         let proxy = Proxy::builder()
             .with_listener(listener)
             .with_ca(authority)
@@ -116,11 +137,18 @@ impl Engine {
             eprintln!("could not restore the system proxy: {e}");
         }
         let client = Client::builder(TokioExecutor::new()).build(https);
-        Ok(Self {
+        let engine = Self {
             shared,
             client,
             dir: dir.into(),
-        })
+            listeners: Mutex::default(),
+            runtime: Handle::current(),
+        };
+        // A port taken by something else must not stop the proxy from starting.
+        if let Err(e) = engine.listen(&engine.rules()) {
+            eprintln!("{e}");
+        }
+        Ok(engine)
     }
 
     pub fn port(&self) -> u16 {
@@ -156,13 +184,81 @@ impl Engine {
         self.shared.rules()
     }
 
-    pub fn set_rules(&self, rules: Rules) -> Result<(), String> {
-        for rule in &rules.map_remote {
-            let uri: Option<Uri> = rule.target.parse().ok();
-            if !uri.is_some_and(|u| matches!(u.scheme_str(), Some("http" | "https"))) {
-                return Err("map remote target must be an http(s) URL".into());
-            }
+    fn validate(&self, rules: &Rules) -> Result<(), String> {
+        let http = |target: &str| {
+            let uri: Option<Uri> = target.parse().ok();
+            uri.is_some_and(|u| matches!(u.scheme_str(), Some("http" | "https")))
+        };
+        if !rules.map_remote.iter().all(|r| http(&r.target))
+            || !rules.reverse.iter().all(|r| http(&r.target))
+        {
+            return Err("targets must be http(s) URLs".into());
         }
+        if rules
+            .dns
+            .iter()
+            .any(|d| d.address.parse::<IpAddr>().is_err())
+        {
+            return Err("DNS override address must be an IP address".into());
+        }
+        if let Some((_, proxy)) = net::upstream(rules).map_err(|e| e.to_string())?
+            && [
+                format!("127.0.0.1:{}", self.port()),
+                format!("localhost:{}", self.port()),
+            ]
+            .contains(&proxy)
+        {
+            return Err("the upstream proxy cannot be ProxyDude itself".into());
+        }
+        Ok(())
+    }
+
+    /// Opens and closes the reverse proxy and SOCKS ports to match the rules.
+    fn listen(&self, rules: &Rules) -> Result<(), String> {
+        let mut wanted: Vec<(u16, bool)> = rules.reverse.iter().map(|r| (r.port, false)).collect();
+        if rules.socks_port != 0 {
+            wanted.push((rules.socks_port, true));
+        }
+        let mut listeners = self.listeners.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = self.runtime.enter();
+        let mut opened = Vec::new();
+        for &(port, socks) in wanted.iter().filter(|key| !listeners.contains_key(key)) {
+            let bind = || -> io::Result<TcpListener> {
+                let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+                listener.set_nonblocking(true)?;
+                TcpListener::from_std(listener)
+            };
+            opened.push((
+                (port, socks),
+                bind().map_err(|e| format!("port {port}: {e}"))?,
+            ));
+        }
+        listeners.retain(|key, task| {
+            let keep = wanted.contains(key);
+            if !keep {
+                task.abort();
+            }
+            keep
+        });
+        for ((port, socks), listener) in opened {
+            let task = if socks {
+                tokio::spawn(serve::socks(listener, self.port()))
+            } else {
+                tokio::spawn(serve::reverse(
+                    listener,
+                    self.shared.clone(),
+                    self.client.clone(),
+                    port,
+                ))
+            };
+            listeners.insert((port, socks), task);
+        }
+        Ok(())
+    }
+
+    pub fn set_rules(&self, rules: Rules) -> Result<(), String> {
+        self.validate(&rules)?;
+        self.listen(&rules)?;
         let bytes = serde_json::to_vec_pretty(&rules).map_err(|e| e.to_string())?;
         fs::write(self.dir.join("rules.json"), bytes).map_err(|e| e.to_string())?;
         *self.shared.rules.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(rules);
@@ -193,18 +289,14 @@ impl Engine {
             }
         }
         let request = builder.body(Body::from(body)).map_err(|e| e.to_string())?;
-        let mut handler = Handler::new(self.shared.clone());
-        let client = self.client.clone();
-        tokio::spawn(async move {
-            let response = match handler.request(None, request).await {
-                RequestOrResponse::Response(response) => response,
-                RequestOrResponse::Request(request) => match client.request(request).await {
-                    Ok(response) => handler.response(response.map(Body::from)).await,
-                    Err(e) => handler.fail(e.to_string()),
-                },
-            };
+        let response = perform(
+            Handler::new(self.shared.clone()),
+            self.client.clone(),
+            request,
+        );
+        self.runtime.spawn(async move {
             // Draining records the body.
-            let _ = response.into_body().collect().await;
+            let _ = response.await.into_body().collect().await;
         });
         Ok(())
     }

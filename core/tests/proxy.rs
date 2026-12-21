@@ -12,7 +12,7 @@ use hyper_util::{rt::TokioExecutor, rt::TokioIo, server::conn::auto};
 use proxydude_core::{
     Engine,
     flow::Edit,
-    rules::{Breakpoint, MapLocal, MapRemote, Rules},
+    rules::{Breakpoint, Dns, MapLocal, MapRemote, Reverse, Rules, Script, Throttle},
 };
 use serde_json::Value;
 use std::{fs, os::unix::fs::PermissionsExt, sync::Arc, time::Duration};
@@ -139,6 +139,7 @@ async fn proxy_end_to_end() {
                 request: false,
                 response: true,
             }],
+            ..Rules::default()
         })
         .unwrap();
     assert!(
@@ -268,5 +269,105 @@ async fn relays_and_records_websocket_messages() {
         .detail(engine.list("")[0]["id"].as_u64().unwrap())
         .unwrap();
     assert_eq!(flow["messages"].as_array().unwrap().len(), 2, "{flow}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn traffic_rules_and_extra_listeners() {
+    let dir = std::env::temp_dir().join(format!("proxydude-rules-{}", std::process::id()));
+    let engine = Engine::start(&dir, 0, vec![]).await.unwrap();
+    let (proxy, plain) = (engine.port(), upstream(None).await);
+    let free = || {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    };
+    let (reverse, socks) = (free(), free());
+    let script = r#"
+        function onRequest(r) { r.body = r.body + '-scripted'; return r }
+        function onResponse(res) { res.status = 201; return res }"#;
+    engine
+        .set_rules(Rules {
+            block: vec!["*/blocked".into()],
+            throttles: vec![Throttle {
+                pattern: "*/slow".into(),
+                latency_ms: 200,
+                kbps: 0,
+            }],
+            dns: vec![Dns {
+                host: "spoofed.invalid".into(),
+                address: "127.0.0.1".into(),
+            }],
+            scripts: vec![Script {
+                pattern: "*/script".into(),
+                code: script.into(),
+            }],
+            reverse: vec![Reverse {
+                port: reverse,
+                target: format!("http://127.0.0.1:{plain}"),
+            }],
+            socks_port: socks,
+            ..Rules::default()
+        })
+        .unwrap();
+
+    assert!(
+        raw(proxy, get("http://a.invalid/blocked"))
+            .await
+            .starts_with("HTTP/1.1 403")
+    );
+    let started = std::time::Instant::now();
+    assert!(
+        raw(proxy, get(&format!("http://spoofed.invalid:{plain}/slow")))
+            .await
+            .ends_with("GET /slow ")
+    );
+    assert!(started.elapsed() >= Duration::from_millis(200));
+    let out = raw(proxy, get(&format!("http://127.0.0.1:{plain}/script"))).await;
+    assert!(
+        out.starts_with("HTTP/1.1 201") && out.ends_with("GET /script -scripted"),
+        "{out}"
+    );
+
+    let direct =
+        format!("GET /reversed HTTP/1.1\r\nHost: 127.0.0.1:{reverse}\r\nConnection: close\r\n\r\n");
+    assert!(raw(reverse, direct).await.ends_with("GET /reversed "));
+    assert!(
+        raw(reverse, get("/rebound"))
+            .await
+            .starts_with("HTTP/1.1 403")
+    );
+
+    // SOCKS5 to a tunnelled (not decrypted) destination.
+    let mut stream = TcpStream::connect(("127.0.0.1", socks)).await.unwrap();
+    stream
+        .write_all(&[5, 1, 0, 5, 1, 0, 1, 127, 0, 0, 1])
+        .await
+        .unwrap();
+    stream.write_all(&plain.to_be_bytes()).await.unwrap();
+    let mut reply = [0; 12];
+    stream.read_exact(&mut reply).await.unwrap();
+    assert_eq!(reply[3], 0);
+    stream.write_all(get("/socks").as_bytes()).await.unwrap();
+    let mut out = String::new();
+    stream.read_to_string(&mut out).await.unwrap();
+    assert!(out.ends_with("GET /socks "), "{out}");
+
+    // Chained through a second ProxyDude as the upstream proxy.
+    let other = Engine::start(&dir.join("other"), 0, vec![]).await.unwrap();
+    engine
+        .set_rules(Rules {
+            upstream: format!("http://127.0.0.1:{}", other.port()),
+            ..Rules::default()
+        })
+        .unwrap();
+    assert!(
+        raw(proxy, get(&format!("http://127.0.0.1:{plain}/chained")))
+            .await
+            .ends_with("GET /chained ")
+    );
+    assert_eq!(other.list("/chained").len(), 1);
     fs::remove_dir_all(dir).unwrap();
 }
