@@ -7,28 +7,38 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>
-    <strong>ProxyDude</strong>
-    <code id="address"></code>
-    <input id="search" type="search" placeholder="Filter" aria-label="Filter">
-    <button id="compose">Compose</button>
-    <button id="rules">Rules</button>
-    <button id="clear">Clear</button>
-    <button id="open">Open</button>
-    <button id="save">Save</button>
-    <button id="trust">Trust CA</button>
-    <label class="flag"><input id="system" type="checkbox"> System proxy</label>
-    <span id="error" role="alert"></span>
+  <header data-tauri-drag-region>
+    <div class="brand" data-tauri-drag-region><i id="dot"></i><strong data-tauri-drag-region>ProxyDude</strong><code id="address" data-tauri-drag-region></code></div>
+    <div class="tools">
+      <button id="clear" class="tool" title="Clear (⌘K)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg><span>Clear</span></button>
+      <button id="compose" class="tool" title="Compose a request (⌘N)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L20 8l-4-4L4 16zM14 6l4 4"/></svg><span>Compose</span></button>
+      <button id="rules" class="tool" title="SSL proxying, mapping and breakpoints"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h10M18 18h2M16 4v4M8 10v4M16 16v4"/></svg><span>Rules</span></button>
+      <button id="open" class="tool" title="Open a session or HAR"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg><span>Open</span></button>
+      <button id="save" class="tool" title="Save session or HAR (⌘S)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6"/></svg><span>Save</span></button>
+      <button id="trust" class="tool" title="Trust the ProxyDude root certificate"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.500 8-8 9-4.500-1-8-4-8-9V6zM8.500 12l2.500 2.500 4.500-5"/></svg><span>Trust CA</span></button>
+    </div>
+    <label class="switch" title="Route this Mac's traffic through ProxyDude">System proxy <input id="system" type="checkbox" role="switch"></label>
   </header>
-  <main>
-    <section id="list">
-      <table>
-        <thead><tr><th>#</th><th>Method</th><th>Status</th><th>URL</th><th>Size</th><th>ms</th></tr></thead>
-        <tbody id="flows"></tbody>
-      </table>
-    </section>
-    <section id="detail"><p>Select a request.</p></section>
-  </main>
+  <div id="app">
+    <nav id="sidebar" aria-label="Sources"></nav>
+    <main>
+      <div class="filters">
+        <div id="chips" role="tablist"></div>
+        <input id="search" type="search" placeholder="Filter URL, headers, body (⌘F)" aria-label="Filter">
+      </div>
+      <section id="list">
+        <table>
+          <thead><tr><th>#</th><th>Method</th><th>Status</th><th>Host</th><th>Path</th><th>Type</th><th>Size</th><th>Duration</th><th>Time</th></tr></thead>
+          <tbody id="flows"></tbody>
+        </table>
+        <div id="empty"><strong>No traffic yet</strong><span>Turn on System proxy, or point a client at the address above.</span></div>
+      </section>
+      <div id="splitter" role="separator" aria-orientation="horizontal"></div>
+      <section id="inspector"></section>
+    </main>
+  </div>
+  <footer><span id="count"></span><span id="error" role="alert"></span></footer>
+  <dialog id="sheet"></dialog>
   <script src="app.js" type="module"></script>
 </body>
 </html>

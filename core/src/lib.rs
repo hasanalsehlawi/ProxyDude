@@ -58,7 +58,8 @@ pub struct Engine {
 
 fn summary(f: &Flow) -> Value {
     json!({ "id": f.id, "time": f.time, "method": f.method, "url": f.url, "status": f.status,
-            "size": f.size, "duration": f.duration, "state": f.state })
+            "size": f.size, "duration": f.duration, "state": f.state, "messages": f.messages.len(),
+            "type": flow::header(&f.res_headers, "content-type") })
 }
 
 impl Engine {
