@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ProxyDude</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <strong>ProxyDude</strong>
+    <input id="search" type="search" placeholder="Filter URL, headers, body, status" aria-label="Filter">
+    <button id="compose">Compose</button>
+    <button id="rules">Rules</button>
+    <button id="clear">Clear</button>
+    <a href="/ca.pem" download="proxydude-ca.pem">CA certificate</a>
+    <span id="error" role="alert"></span>
+  </header>
+  <main>
+    <section id="list">
+      <table>
+        <thead><tr><th>#</th><th>Method</th><th>Status</th><th>URL</th><th>Size</th><th>ms</th></tr></thead>
+        <tbody id="flows"></tbody>
+      </table>
+    </section>
+    <section id="detail"><p>Select a request.</p></section>
+  </main>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
