@@ -4,16 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ProxyDude</title>
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header>
     <strong>ProxyDude</strong>
-    <input id="search" type="search" placeholder="Filter URL, headers, body, status" aria-label="Filter">
+    <code id="address"></code>
+    <input id="search" type="search" placeholder="Filter" aria-label="Filter">
     <button id="compose">Compose</button>
     <button id="rules">Rules</button>
     <button id="clear">Clear</button>
-    <a href="/ca.pem" download="proxydude-ca.pem">CA certificate</a>
+    <button id="open">Open</button>
+    <button id="save">Save</button>
+    <button id="trust">Trust CA</button>
+    <label class="flag"><input id="system" type="checkbox"> System proxy</label>
     <span id="error" role="alert"></span>
   </header>
   <main>
@@ -25,6 +29,6 @@
     </section>
     <section id="detail"><p>Select a request.</p></section>
   </main>
-  <script src="/app.js" type="module"></script>
+  <script src="app.js" type="module"></script>
 </body>
 </html>

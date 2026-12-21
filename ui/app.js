@@ -1,7 +1,5 @@
 // All traffic data is untrusted: it is only ever rendered through text nodes.
-const token = location.hash.slice(1) || sessionStorage.getItem('token') || '';
-sessionStorage.setItem('token', token);
-history.replaceState(null, '', location.pathname);
+const { invoke } = window.__TAURI__.core;
 
 const $ = (id) => document.getElementById(id);
 let selected = null;
@@ -14,26 +12,19 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-async function api(method, path, body) {
-  const res = await fetch(path, { method, headers: { 'x-proxydude-token': token }, body: body && JSON.stringify(body) });
-  const data = await res.json();
-  if (!res.ok) throw new Error(res.status === 401 ? 'Open the UI link printed in the terminal' : data.error);
-  return data;
-}
-
 const run = (action) => async (...args) => {
   try {
     await action(...args);
     $('error').textContent = '';
   } catch (err) {
-    $('error').textContent = err.message;
+    $('error').textContent = err.message ?? err;
   }
 };
 
 const button = (label, onclick) => el('button', { type: 'button', textContent: label, onclick: run(onclick) });
-const headerText = (h = []) => h.reduce((out, v, i) => out + (i % 2 ? `${v}\n` : `${v}: `), '');
+const headerText = (h = []) => h.map(([k, v]) => `${k}: ${v}\n`).join('');
 const parseHeaders = (text) =>
-  text.split('\n').filter((l) => l.includes(':', 1)).flatMap((l) => {
+  text.split('\n').filter((l) => l.includes(':', 1)).map((l) => {
     const i = l.indexOf(':', 1);
     return [l.slice(0, i).trim(), l.slice(i + 1).trim()];
   });
@@ -56,13 +47,13 @@ function row(flow) {
 }
 
 async function refresh() {
-  const flows = await api('GET', `/api/flows?q=${encodeURIComponent($('search').value)}`);
+  const flows = await invoke('list', { query: $('search').value });
   const next = JSON.stringify(flows);
   if (next !== listed) $('flows').replaceChildren(...flows.map(row));
   listed = next;
   const current = flows.find((f) => f.id === selected);
   // Re-render details only on state changes so edits in progress are not overwritten.
-  if (current && `${current.id}${current.state}${current.status}` !== shown) await select(selected);
+  if (current && `${current.id}${current.state}${current.status}${current.size}` !== shown) await select(selected);
 }
 
 function show(...nodes) {
@@ -81,10 +72,10 @@ function composer({ method = 'GET', url = '', headers = [], body = '' } = {}) {
   const h = field('Headers', headerText(headers), 8);
   const b = field('Body', body ?? '', 10);
   show(el('h2', { textContent: 'Composer' }), m.node, u.node, h.node, b.node, button('Send', async () => {
-    const { id } = await api('POST', '/api/send', {
+    await invoke('send', {
       method: m.input.value, url: u.input.value, headers: parseHeaders(h.input.value), body: b.input.value,
     });
-    await select(id);
+    await refresh();
   }));
 }
 
@@ -97,7 +88,7 @@ function breakpointForm(id, paused) {
     body: field(paused.body === null ? 'Body (binary, unchanged)' : 'Body', paused.body, 10),
   };
   fields.body.input.disabled = paused.body === null;
-  const resume = (edit) => api('POST', `/api/flows/${id}/resume`, edit).then(refresh);
+  const resume = (edit) => invoke('resume', { id, edit }).then(refresh);
   return el('div', {},
     el('h2', { textContent: `Paused on ${paused.phase}` }),
     ...Object.values(fields).map((f) => f.node),
@@ -114,14 +105,15 @@ function breakpointForm(id, paused) {
 
 async function select(id) {
   selected = id;
-  const f = await api('GET', `/api/flows/${id}`);
+  const f = await invoke('detail', { id });
   if (selected !== id) return;
-  shown = `${f.id}${f.state}${f.status}`;
+  shown = `${f.id}${f.state}${f.status}${f.size}`;
   for (const tr of $('flows').children) tr.classList.toggle('selected', Number(tr.firstChild.textContent) === id);
   const url = new URL(f.url);
   const sslButton = f.method === 'CONNECT' && button(`Enable SSL proxying for ${url.hostname}`, async () => {
-    const { sslHosts } = await api('GET', '/api/rules');
-    await api('PUT', '/api/rules', { sslHosts: [...new Set([...sslHosts, url.hostname])] });
+    const rules = await invoke('get_rules');
+    rules.sslHosts = [...new Set([...rules.sslHosts, url.hostname])];
+    await invoke('set_rules', { rules });
     show(el('p', { textContent: 'Enabled. Repeat the request.' }));
   });
   const block = (title, headers, body) =>
@@ -132,12 +124,14 @@ async function select(id) {
     f.error ? el('p', { className: 'error', textContent: f.error }) : null,
     sslButton || null,
     f.method === 'CONNECT' ? null : button('Repeat', () =>
-      api('POST', '/api/send', { method: f.method, url: f.url, headers: f.reqHeaders, body: f.reqBody ?? '' })),
+      invoke('send', { method: f.method, url: f.url, headers: f.reqHeaders, body: f.reqBody ?? '' })),
     f.method === 'CONNECT' ? null : button('Edit in composer', () =>
       composer({ method: f.method, url: f.url, headers: f.reqHeaders, body: f.reqBody })),
     f.paused ? breakpointForm(id, f.paused) : null,
     block('Request', f.reqHeaders, f.reqBody),
-    f.resHeaders ? block(`Response ${f.status}`, f.resHeaders, f.resBody) : null,
+    f.status ? block(`Response ${f.status}`, f.resHeaders, f.resBody) : null,
+    f.messages.length ? el('div', {}, el('h2', { textContent: 'WebSocket messages' }),
+      el('pre', { textContent: f.messages.map((m) => `${m.fromClient ? '→' : '←'} ${m.text}`).join('\n') })) : null,
   );
 }
 
@@ -150,9 +144,9 @@ const SECTIONS = {
 
 async function rulesView() {
   selected = null;
-  const rules = await api('GET', '/api/rules');
+  const rules = await invoke('get_rules');
   const save = async (key, list) => {
-    await api('PUT', '/api/rules', { [key]: list });
+    await invoke('set_rules', { rules: { ...rules, [key]: list } });
     await rulesView();
   };
   show(...Object.entries(SECTIONS).map(([key, { title, fields, flags = [] }]) => {
@@ -176,11 +170,31 @@ async function rulesView() {
 $('compose').onclick = run(() => composer());
 $('rules').onclick = run(rulesView);
 $('clear').onclick = run(async () => {
-  await api('DELETE', '/api/flows');
+  await invoke('clear');
   selected = null;
   show();
   await refresh();
 });
+$('save').onclick = run(() => invoke('save_session'));
+$('open').onclick = run(async () => {
+  await invoke('open_session');
+  await refresh();
+});
+$('trust').onclick = run(() => invoke('trust_ca'));
+
+async function showStatus() {
+  const { port, systemProxy } = await invoke('status');
+  $('address').textContent = `127.0.0.1:${port}`;
+  $('system').checked = systemProxy;
+}
+$('system').onchange = run(async () => {
+  try {
+    await invoke('set_system_proxy', { on: $('system').checked });
+  } finally {
+    await showStatus();
+  }
+});
+run(showStatus)();
 
 const tick = run(refresh);
 (async function poll() {

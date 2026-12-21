@@ -1,0 +1,151 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use proxydude_core::{
+    Engine,
+    flow::{Edit, Headers},
+    rules::Rules,
+};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use tauri::{AppHandle, Manager, RunEvent, State};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+
+type Core<'a> = State<'a, Arc<Engine>>;
+
+#[tauri::command]
+fn list(core: Core, query: String) -> Vec<Value> {
+    core.list(&query)
+}
+
+#[tauri::command]
+fn detail(core: Core, id: u64) -> Result<Value, String> {
+    core.detail(id).ok_or_else(|| "not found".into())
+}
+
+#[tauri::command]
+fn clear(core: Core) {
+    core.clear();
+}
+
+#[tauri::command]
+fn resume(core: Core, id: u64, edit: Edit) -> Result<(), String> {
+    core.resume(id, edit)
+        .then_some(())
+        .ok_or_else(|| "not paused".into())
+}
+
+#[tauri::command]
+fn get_rules(core: Core) -> Rules {
+    core.rules().as_ref().clone()
+}
+
+#[tauri::command]
+fn set_rules(core: Core, rules: Rules) -> Result<(), String> {
+    core.set_rules(rules)
+}
+
+#[tauri::command]
+async fn send(
+    core: Core<'_>,
+    method: String,
+    url: String,
+    headers: Headers,
+    body: String,
+) -> Result<(), String> {
+    core.send(&method, &url, headers, body)
+}
+
+// File paths only ever come from native dialogs, never from the web view.
+#[tauri::command]
+async fn save_session(app: AppHandle, core: Core<'_>) -> Result<(), String> {
+    let dialog = app
+        .dialog()
+        .file()
+        .add_filter("ProxyDude session", &["proxydude"])
+        .add_filter("HAR", &["har"]);
+    match dialog
+        .set_file_name("session.proxydude")
+        .blocking_save_file()
+    {
+        Some(path) => core.export(&path.into_path().map_err(|e| e.to_string())?),
+        None => Ok(()),
+    }
+}
+
+#[tauri::command]
+async fn open_session(app: AppHandle, core: Core<'_>) -> Result<(), String> {
+    let dialog = app
+        .dialog()
+        .file()
+        .add_filter("Session or HAR", &["proxydude", "har"]);
+    match dialog.blocking_pick_file() {
+        Some(path) => core.import(&path.into_path().map_err(|e| e.to_string())?),
+        None => Ok(()),
+    }
+}
+
+#[tauri::command]
+fn status(core: Core) -> Value {
+    json!({ "port": core.port(), "systemProxy": core.system_proxy() })
+}
+
+#[tauri::command]
+async fn set_system_proxy(core: Core<'_>, on: bool) -> Result<(), String> {
+    core.set_system_proxy(on)
+}
+
+#[tauri::command]
+async fn trust_ca(core: Core<'_>) -> Result<(), String> {
+    core.trust_ca()
+}
+
+fn main() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            list,
+            detail,
+            clear,
+            resume,
+            get_rules,
+            set_rules,
+            send,
+            save_session,
+            open_session,
+            status,
+            set_system_proxy,
+            trust_ca
+        ])
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            let port = std::env::var("PROXYDUDE_PORT")
+                .ok()
+                .and_then(|p| p.parse().ok())
+                .unwrap_or(9090);
+            match tauri::async_runtime::block_on(Engine::start(&dir, port, vec![])) {
+                Ok(engine) => {
+                    app.manage(Arc::new(engine));
+                }
+                Err(e) => {
+                    let message = format!("Could not start the proxy on port {port}: {e}");
+                    app.dialog()
+                        .message(message)
+                        .kind(MessageDialogKind::Error)
+                        .show(|_| std::process::exit(1));
+                }
+            }
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("failed to start ProxyDude");
+
+    app.run(|app, event| {
+        // Never leave the Mac pointing at a proxy that is no longer running.
+        if let RunEvent::Exit = event
+            && let Some(core) = app.try_state::<Arc<Engine>>()
+            && let Err(e) = core.set_system_proxy(false)
+        {
+            eprintln!("could not restore the system proxy: {e}");
+        }
+    });
+}

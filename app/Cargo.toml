@@ -1,0 +1,13 @@
+[package]
+name = "proxydude"
+version = "0.2.0"
+edition = "2024"
+
+[dependencies]
+proxydude-core = { path = "../core" }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde_json = "1"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }

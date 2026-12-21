@@ -1,49 +1,45 @@
 # ProxyDude
 
-Local HTTP/HTTPS debugging proxy with a web UI, inspired by Proxyman. Requires Node 24+.
+macOS HTTP/HTTPS debugging proxy, inspired by Proxyman. Rust core (hudsucker, hyper, rustls) in a Tauri app.
+
+## Build
+
+Needs Rust and the Xcode Command Line Tools.
 
 ```bash
-npm install
-npm start
+cargo install tauri-cli --version '^2' --locked
 ```
 
-Open the `UI` link printed in the terminal (it carries a per-run access token), then point your app or system proxy at `127.0.0.1:9090`.
+```bash
+cd app && cargo tauri build
+```
+
+The app is written to `target/release/bundle/macos/ProxyDude.app`. It is unsigned.
+
+If the build asks you to accept the Xcode license, either accept it or prefix the command with `DEVELOPER_DIR=/Library/Developer/CommandLineTools`.
+
+## Use
+
+The proxy listens on `127.0.0.1:9090` (override with `PROXYDUDE_PORT`). Point a client at it, or tick **System proxy**; the previous settings are restored on quit, or at the next start after a crash.
 
 ```bash
 curl -x http://127.0.0.1:9090 http://example.com
 ```
 
-## HTTPS
+HTTPS is tunnelled untouched unless the host is in the **SSL proxying list** (Rules, or the button on a `CONNECT` row). To decrypt it the client must trust the root CA: click **Trust CA** and confirm the macOS prompt.
 
-HTTPS is tunnelled untouched unless the host is in the **SSL proxying list** (Rules, or the button on a `CONNECT` row). To decrypt it, the client must trust the root CA in `~/.proxydude/ca.pem`.
-
-macOS:
-
-```bash
-security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db ~/.proxydude/ca.pem
-```
-
-Windows: `certutil -user -addstore Root %USERPROFILE%\.proxydude\ca.pem`. Linux: copy it to `/usr/local/share/ca-certificates/proxydude.crt` and run `sudo update-ca-certificates`.
-
-Anyone holding `~/.proxydude/ca.key` can impersonate any site to a machine that trusts this CA. Never share it, and remove the CA from your trust store when you stop using ProxyDude.
+The CA and its key are in `~/Library/Application Support/dev.proxydude.app`. Anyone holding `ca.key` can impersonate any site to a machine that trusts this CA. Never share it, and delete "ProxyDude Root CA" in Keychain Access when you stop using ProxyDude.
 
 ## Features
 
-Traffic viewer, filter/search, breakpoints (request and response), map local, map remote, composer and repeat, SSL proxying list. Patterns are URL globs, for example `https://api.example.com/*`.
+HTTP/1.1, HTTP/2 and WebSocket capture, filter/search, request and response breakpoints, map local, map remote, composer and repeat, SSL proxying list, sessions, HAR import/export, system proxy.
 
-## Settings
+Not yet: scripting, block/allow lists, network throttling, DNS spoofing, reverse/external/SOCKS proxy, Protobuf, GraphQL, diff, code generation, iOS device and simulator setup.
 
-| Variable | Default |
-| --- | --- |
-| `PROXYDUDE_PORT` | `9090` |
-| `PROXYDUDE_UI_PORT` | `9091` |
-| `PROXYDUDE_HOST` | `127.0.0.1` (changing it exposes the proxy to your network) |
-| `PROXYDUDE_HOME` | `~/.proxydude` |
-
-## Limits
-
-HTTP/1.1 only, WebSocket frames are relayed but not shown, bodies are kept up to 2 MB, traffic is held in memory.
+Bodies are kept up to 2 MB, and traffic is held in memory until saved. Saved sessions and HAR files contain headers and bodies, including any credentials in them.
 
 ## Development
 
-`npm test` and `npm run check`.
+```bash
+cargo test && cargo clippy --all-targets
+```
