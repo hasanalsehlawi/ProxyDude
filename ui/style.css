@@ -50,7 +50,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 
 main { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
 .filters { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
-#chips { display: flex; gap: 2px; overflow: hidden; }
+#chips { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
 .chip, .tab { border: 0; background: none; box-shadow: none; color: var(--dim); padding: 3px 10px; white-space: nowrap; }
 .chip.active, .tab.active { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-weight: 600; }
 #search { width: 260px; min-width: 120px; }
@@ -113,5 +113,11 @@ dialog h3 { margin: 16px 0 6px; font-size: 12px; }
 form { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 form input:not([type=checkbox]) { flex: 1; min-width: 0; }
 .flag { display: flex; align-items: center; gap: 4px; }
+form.stacked { flex-direction: column; align-items: stretch; }
+form textarea { font: 12px var(--mono); resize: vertical; }
+pre.code { user-select: text; border: 1px solid var(--line); border-radius: 6px; }
+.added { background: color-mix(in srgb, var(--green) 18%, transparent); }
+.removed { background: color-mix(in srgb, var(--red) 18%, transparent); }
+dialog pre { user-select: text; }
 .breakpoint { padding: 0 12px 12px; overflow: auto; }
 .breakpoint .actions { display: flex; gap: 8px; }

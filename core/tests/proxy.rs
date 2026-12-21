@@ -120,6 +120,9 @@ async fn proxy_end_to_end() {
     assert!(out.ends_with("HTTP/1.1 GET /a "), "{out}");
     assert_eq!(wait(&engine, "done").await["status"], 200);
 
+    // The client's app is identified, even when the connection is short-lived.
+    assert!(wait(&engine, "done").await["app"].is_string());
+
     // Map local, map remote, SSL proxying list.
     let file = dir.join("mock.json");
     fs::write(&file, r#"{"mock":true}"#).unwrap();
@@ -214,7 +217,7 @@ async fn proxy_end_to_end() {
             "post",
             &format!("http://127.0.0.1:{plain}/sent"),
             vec![],
-            "hi".into(),
+            "hi",
         )
         .unwrap();
     while engine.list("/sent").is_empty() {
@@ -339,6 +342,13 @@ async fn traffic_rules_and_extra_listeners() {
             .await
             .starts_with("HTTP/1.1 403")
     );
+
+    // Repeat resends the original bytes.
+    let id = engine.list("/script")[0]["id"].as_u64().unwrap();
+    engine.repeat(id).unwrap();
+    while engine.list("/script").len() < 2 {
+        tokio::task::yield_now().await;
+    }
 
     // SOCKS5 to a tunnelled (not decrypted) destination.
     let mut stream = TcpStream::connect(("127.0.0.1", socks)).await.unwrap();

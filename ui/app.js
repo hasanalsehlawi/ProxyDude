@@ -5,7 +5,8 @@ const $ = (id) => document.getElementById(id);
 let flows = [];
 let selected = null;
 let detail = null;
-let source = 'all'; // 'all' or a host
+let source = 'all'; // 'all', 'host:…' or 'app:…'
+let compare = null; // request picked for a diff
 let chip = 'All';
 let shown = '';
 let listed = '';
@@ -52,7 +53,9 @@ const CHIPS = {
 
 /* List and sidebar */
 
-const visible = () => flows.filter((f) => (source === 'all' || parseUrl(f.url).hostname === source) && CHIPS[chip](f));
+const inSource = (f) =>
+  source === 'all' || source === `host:${parseUrl(f.url).hostname}` || source === `app:${f.app}`;
+const visible = () => flows.filter((f) => inSource(f) && CHIPS[chip](f));
 
 function row(f) {
   const url = parseUrl(f.url);
@@ -77,28 +80,32 @@ function row(f) {
 }
 
 function renderSidebar() {
-  const hosts = new Map();
-  for (const f of flows) {
-    const host = parseUrl(f.url).hostname;
-    const entry = hosts.get(host) ?? { count: 0, tunnel: true };
+  const groups = { host: new Map(), app: new Map() };
+  const count = (map, key, tunnel) => {
+    const entry = map.get(key) ?? { count: 0, tunnel: true };
     entry.count++;
-    entry.tunnel &&= f.method === 'CONNECT';
-    hosts.set(host, entry);
+    entry.tunnel &&= tunnel;
+    map.set(key, entry);
+  };
+  for (const f of flows) {
+    count(groups.host, parseUrl(f.url).hostname, f.method === 'CONNECT');
+    if (f.app) count(groups.app, f.app, false);
   }
-  const item = (key, label, count, tunnel) => {
+  const item = (key, label, total, tunnel) => {
     const node = button('', () => {
       source = key;
       render();
     }, { className: `source${source === key ? ' active' : ''}`, title: label });
     node.append(el('i', { className: tunnel ? 'tunnel' : '' }), el('span', { textContent: label }),
-      el('small', { textContent: count }));
+      el('small', { textContent: total }));
     return node;
   };
-  $('sidebar').replaceChildren(
-    item('all', 'All traffic', flows.length),
-    el('h3', { textContent: 'Domains' }),
-    ...[...hosts].sort(([a], [b]) => a.localeCompare(b)).map(([host, e]) => item(host, host, e.count, e.tunnel)),
-  );
+  const section = (title, kind) =>
+    groups[kind].size
+      ? [el('h3', { textContent: title }), ...[...groups[kind]].sort(([a], [b]) => a.localeCompare(b))
+          .map(([name, e]) => item(`${kind}:${name}`, name, e.count, e.tunnel))]
+      : [];
+  $('sidebar').replaceChildren(item('all', 'All traffic', flows.length), ...section('Apps', 'app'), ...section('Domains', 'host'));
 }
 
 function render() {
@@ -124,6 +131,68 @@ async function refresh() {
   const current = flows.find((f) => f.id === selected);
   // Re-render details only on changes so breakpoint edits in progress are not overwritten.
   if (current && stamp(current) !== shown) await select(selected);
+}
+
+/* Tools: code generation and diff */
+
+const quote = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
+const sendable = (f) => f.reqHeaders.filter(([k]) => !/^(host|content-length|connection)$|^:/i.test(k));
+
+const GENERATORS = {
+  cURL: (f) => [`curl -X ${quote(f.method)} ${quote(f.url)}`,
+    ...sendable(f).map(([k, v]) => `-H ${quote(`${k}: ${v}`)}`),
+    ...(f.reqBody ? [`--data-raw ${quote(f.reqBody)}`] : [])].join(' \\\n  '),
+  fetch: (f) => `await fetch(${JSON.stringify(f.url)}, ${JSON.stringify(
+    { method: f.method, headers: sendable(f), ...(f.reqBody && { body: f.reqBody }) }, null, 2)});`,
+  Python: (f) => `import requests\n\nrequests.request(\n    ${JSON.stringify(f.method)},\n    ${JSON.stringify(f.url)},\n` +
+    `    headers=${JSON.stringify(Object.fromEntries(sendable(f)))},\n` +
+    (f.reqBody ? `    data=${JSON.stringify(f.reqBody)}.encode(),\n` : '') + ')',
+};
+
+function codeView(f) {
+  const output = el('pre', { className: 'code' });
+  const show = (name) => (output.textContent = GENERATORS[name](f));
+  show('cURL');
+  sheet('Copy as code',
+    el('div', { className: 'tabs' }, ...Object.keys(GENERATORS).map((name) => button(name, () => show(name), { className: 'tab' }))),
+    f.reqBody === null ? el('div', { className: 'error', textContent: 'The binary body is left out.' }) : null,
+    output,
+    button('Copy', () => navigator.clipboard.writeText(output.textContent), { className: 'primary' }));
+}
+
+function prettyText(body) {
+  try {
+    return JSON.stringify(JSON.parse(body), null, 2);
+  } catch {
+    return body ?? '(binary)';
+  }
+}
+
+const asText = (f) => [
+  `${f.method} ${f.url}`, headerText(f.reqHeaders), prettyText(f.reqProto ?? f.reqBody),
+  `HTTP ${f.status ?? ''}`, headerText(f.resHeaders), prettyText(f.resProto ?? f.resBody),
+].join('\n').split('\n').slice(0, 3000);
+
+/** Line diff by longest common subsequence. */
+function diffLines(a, b) {
+  const common = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--)
+      common[i][j] = a[i] === b[j] ? common[i + 1][j + 1] + 1 : Math.max(common[i + 1][j], common[i][j + 1]);
+  const lines = [];
+  for (let i = 0, j = 0; i < a.length || j < b.length;) {
+    if (i < a.length && a[i] === b[j]) lines.push([' ', a[i++], j++]);
+    else if (i < a.length && (j === b.length || common[i + 1][j] >= common[i][j + 1])) lines.push(['-', a[i++]]);
+    else lines.push(['+', b[j++]]);
+  }
+  return lines;
+}
+
+async function diffView(a, b) {
+  const [left, right] = await Promise.all([invoke('detail', { id: a }), invoke('detail', { id: b })]);
+  const colors = { '-': 'removed', '+': 'added' };
+  sheet(`Diff #${a} → #${b}`, el('pre', {}, ...diffLines(asText(left), asText(right)).map(([mark, line]) =>
+    el('div', { className: colors[mark] ?? '', textContent: `${mark} ${line}` }))));
 }
 
 /* Inspector */
@@ -196,6 +265,13 @@ function inspector() {
   if (!f) return $('inspector').replaceChildren(placeholder('Select a request to inspect it'));
   const url = parseUrl(f.url);
   const connect = f.method === 'CONNECT';
+  let graphql = null;
+  try {
+    const body = JSON.parse(f.reqBody);
+    if (typeof body.query === 'string') graphql = body;
+  } catch {
+    // Not a GraphQL request.
+  }
   const raw = (first, headers, body) => () => el('pre', { textContent: `${first}\n${headerText(headers)}\n${body ?? '(binary)'}` });
 
   const request = pane('request', 'Request', {
@@ -203,6 +279,12 @@ function inspector() {
     Query: () => pairs([...url.searchParams]),
     Cookies: () => pairs(cookies(f.reqHeaders, 'cookie', true)),
     Body: () => bodyView(f.reqBody),
+    ...(graphql && {
+      GraphQL: () => el('div', {},
+        el('pre', { textContent: `${graphql.operationName ?? ''}\n${graphql.query}` }),
+        highlight(JSON.stringify(graphql.variables ?? {}, null, 2))),
+    }),
+    ...(f.reqProto && { Protobuf: () => el('pre', { textContent: f.reqProto }) }),
     Raw: raw(`${f.method} ${url.pathname}${url.search}`, f.reqHeaders, f.reqBody),
   });
   const response = pane('response', 'Response', {
@@ -213,6 +295,7 @@ function inspector() {
           el('span', { textContent: m.text })))),
     }),
     Body: () => (f.status ? bodyView(f.resBody) : placeholder(f.state === 'error' ? 'No response' : 'Waiting…')),
+    ...(f.resProto && { Protobuf: () => el('pre', { textContent: f.resProto }) }),
     Headers: () => pairs(f.resHeaders),
     Cookies: () => pairs(cookies(f.resHeaders, 'set-cookie', false)),
     Raw: raw(`HTTP ${f.status ?? ''}`, f.resHeaders, f.resBody),
@@ -224,8 +307,14 @@ function inspector() {
       f.status && badge(f.status, statusColor(f.status)),
       el('span', { className: 'url', textContent: f.url, title: f.url }),
       connect && button(`Enable SSL proxying for ${url.hostname}`, () => enableSsl(url.hostname), { className: 'primary' }),
-      !connect && button('Repeat', () =>
-        invoke('send', { method: f.method, url: f.url, headers: f.reqHeaders, body: f.reqBody ?? '' }).then(refresh)),
+      !connect && button('Repeat', () => invoke('repeat', { id: f.id }).then(refresh)),
+      !connect && button('Code', () => codeView(f)),
+      !connect && (compare && compare !== f.id
+        ? button(`Diff with #${compare}`, () => diffView(compare, f.id))
+        : button(compare === f.id ? 'Marked' : 'Mark for diff', () => {
+          compare = f.id;
+          inspector();
+        })),
       !connect && button('Edit & Repeat', () =>
         composer({ method: f.method, url: f.url, headers: f.reqHeaders, body: f.reqBody })),
     ),
@@ -310,52 +399,80 @@ function composer({ method = 'GET', url = '', headers = [], body = '' } = {}) {
 }
 
 const SECTIONS = {
-  sslHosts: { title: 'SSL proxying list', fields: { host: 'Host, e.g. *.example.com' } },
+  sslHosts: { title: 'SSL proxying list', fields: { value: 'Host, e.g. *.example.com' } },
+  block: { title: 'Block list', fields: { value: 'URL pattern' } },
+  allow: { title: 'Allow list (when not empty, only these are recorded)', fields: { value: 'URL pattern' } },
   mapLocal: { title: 'Map local', fields: { pattern: 'URL pattern', file: 'Absolute file path' } },
   mapRemote: { title: 'Map remote', fields: { pattern: 'URL pattern', target: 'Target URL' } },
   breakpoints: { title: 'Breakpoints', fields: { pattern: 'URL pattern' }, flags: ['request', 'response'] },
+  scripts: {
+    title: 'Scripts',
+    fields: {
+      pattern: 'URL pattern',
+      code: 'function onRequest(request) { return request }\nfunction onResponse(response, request) { return response }',
+    },
+  },
+  throttles: {
+    title: 'Network conditions',
+    fields: { pattern: 'URL pattern', latency_ms: 'Latency ms', kbps: 'kbit/s (0 = full)' },
+    numbers: ['latency_ms', 'kbps'],
+  },
+  dns: { title: 'DNS overrides', fields: { host: 'Host', address: 'IP address' } },
+  reverse: { title: 'Reverse proxy', fields: { port: 'Local port', target: 'Target URL' }, numbers: ['port'] },
 };
+const PLAIN_LISTS = ['sslHosts', 'block', 'allow'];
 
 async function rulesView() {
   const rules = await invoke('get_rules');
-  const save = async (key, list) => {
-    await invoke('set_rules', { rules: { ...rules, [key]: list } });
-    await rulesView();
-  };
   const error = el('div', { className: 'error' });
-  sheet('Rules', error, ...Object.entries(SECTIONS).map(([key, { title, fields, flags = [] }]) => {
+  const save = async (changes) => {
+    try {
+      await invoke('set_rules', { rules: { ...rules, ...changes } });
+      await rulesView();
+    } catch (err) {
+      error.textContent = err.message ?? err; // the footer is behind the sheet
+    }
+  };
+  const sections = Object.entries(SECTIONS).map(([key, { title, fields, flags = [], numbers = [] }]) => {
     const inputs = Object.entries(fields).map(([name, hint]) =>
-      el('input', { name, placeholder: hint, required: true, spellcheck: false }));
+      el(name === 'code' ? 'textarea' : 'input', {
+        name, placeholder: hint, required: true, spellcheck: false,
+        ...(name === 'code' ? { rows: 5 } : { type: numbers.includes(name) ? 'number' : 'text' }),
+      }));
     const boxes = flags.map((name) => el('input', { type: 'checkbox', name, checked: true }));
-    const form = el('form', {}, ...inputs, ...boxes.map((b) => el('label', { className: 'flag' }, b, b.name)),
-      el('button', { textContent: 'Add' }));
-    form.onsubmit = async (event) => {
+    const form = el('form', { className: fields.code ? 'stacked' : '' }, ...inputs,
+      ...boxes.map((b) => el('label', { className: 'flag' }, b, b.name)), el('button', { textContent: 'Add' }));
+    form.onsubmit = (event) => {
       event.preventDefault();
       const item = Object.fromEntries([
-        ...inputs.map((i) => [i.name, i.value.trim()]),
+        ...inputs.map((i) => [i.name, numbers.includes(i.name) ? Number(i.value) : i.value.trim()]),
         ...boxes.map((b) => [b.name, b.checked]),
       ]);
-      try {
-        await save(key, [...rules[key], key === 'sslHosts' ? item.host : item]);
-      } catch (err) {
-        error.textContent = err.message ?? err; // the footer is behind the sheet
-      }
+      save({ [key]: [...rules[key], PLAIN_LISTS.includes(key) ? item.value : item] });
     };
     const items = rules[key].map((rule, index) =>
       el('div', { className: 'rule' },
         el('span', {
           textContent: typeof rule === 'string' ? rule : Object.entries(rule).map(([k, v]) => `${k}: ${v}`).join('  '),
         }),
-        button('Remove', () => save(key, rules[key].filter((_, i) => i !== index)))));
+        button('Remove', () => save({ [key]: rules[key].filter((_, i) => i !== index) }))));
     return el('div', {}, el('h3', { textContent: title }), ...items, form);
-  }));
+  });
+
+  const upstream = el('input', { value: rules.upstream, placeholder: 'http://host:port or socks5://host:port', spellcheck: false });
+  const socks = el('input', { type: 'number', min: 0, max: 65535, value: rules.socksPort });
+  const proxy = el('div', {}, el('h3', { textContent: 'Upstream proxy and SOCKS server' }),
+    el('label', { className: 'field' }, 'Send traffic through (empty = direct)', upstream),
+    el('label', { className: 'field' }, 'Local SOCKS5 port (0 = off)', socks),
+    button('Apply', () => save({ upstream: upstream.value.trim(), socksPort: Number(socks.value) })));
+  sheet('Rules', error, ...sections, proxy);
 }
 
 /* Toolbar, keyboard, splitter */
 
 async function clear() {
   await invoke('clear');
-  selected = detail = null;
+  selected = detail = compare = null;
   source = 'all';
   inspector();
   await refresh();
@@ -376,6 +493,7 @@ $('open').onclick = run(async () => {
   await refresh();
 });
 $('trust').onclick = run(() => invoke('trust_ca'));
+$('simulator').onclick = run(() => invoke('trust_simulator'));
 $('search').oninput = run(refresh);
 $('system').onchange = run(async () => {
   try {

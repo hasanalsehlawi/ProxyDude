@@ -3,6 +3,8 @@ pub mod flow;
 mod handler;
 mod har;
 mod net;
+mod process;
+mod proto;
 pub mod rules;
 mod script;
 mod serve;
@@ -43,6 +45,8 @@ pub struct Shared {
     /// WebSocket (client, URL) to flow id.
     sockets: Mutex<HashMap<(SocketAddr, String), u64>>,
     port: u16,
+    /// App name by client connection.
+    apps: Mutex<HashMap<SocketAddr, Option<String>>>,
 }
 
 impl Shared {
@@ -79,7 +83,7 @@ pub struct Engine {
 
 fn summary(f: &Flow) -> Value {
     json!({ "id": f.id, "time": f.time, "method": f.method, "url": f.url, "status": f.status,
-            "size": f.size, "duration": f.duration, "state": f.state, "messages": f.messages.len(),
+            "size": f.size, "duration": f.duration, "state": f.state, "messages": f.messages.len(), "app": f.app,
             "type": flow::header(&f.res_headers, "content-type") })
 }
 
@@ -109,6 +113,7 @@ impl Engine {
             store: Store::default(),
             rules: RwLock::new(Arc::new(Rules::load(&dir.join("rules.json"))?)),
             sockets: Mutex::default(),
+            apps: Mutex::default(),
             port: listener.local_addr()?.port(),
         });
         let https = hyper_rustls::HttpsConnectorBuilder::new()
@@ -169,6 +174,11 @@ impl Engine {
         value["reqBody"] = json!(decode_body(&f.req_body, &f.req_headers));
         value["resHeaders"] = json!(f.res_headers);
         value["resBody"] = json!(decode_body(&f.res_body, &f.res_headers));
+        let proto = |body: &[u8], headers: &Headers| {
+            proto::decode(body, flow::header(headers, "content-type")?)
+        };
+        value["reqProto"] = json!(proto(&f.req_body, &f.req_headers));
+        value["resProto"] = json!(proto(&f.res_body, &f.res_headers));
         Some(value)
     }
 
@@ -271,7 +281,7 @@ impl Engine {
         method: &str,
         url: &str,
         headers: Headers,
-        body: String,
+        body: impl Into<Body>,
     ) -> Result<(), String> {
         let method: Method = method
             .to_uppercase()
@@ -288,7 +298,7 @@ impl Engine {
                 builder = builder.header(name, value);
             }
         }
-        let request = builder.body(Body::from(body)).map_err(|e| e.to_string())?;
+        let request = builder.body(body.into()).map_err(|e| e.to_string())?;
         let response = perform(
             Handler::new(self.shared.clone()),
             self.client.clone(),
@@ -299,6 +309,28 @@ impl Engine {
             let _ = response.await.into_body().collect().await;
         });
         Ok(())
+    }
+
+    /// Sends a recorded request again, byte for byte.
+    pub fn repeat(&self, id: u64) -> Result<(), String> {
+        let f = self.shared.store.get(id).ok_or("not found")?;
+        if f.req_body.len() >= flow::BODY_LIMIT {
+            return Err("the request body was too large to keep, so it cannot be repeated".into());
+        }
+        self.send(&f.method, &f.url, f.req_headers, f.req_body)
+    }
+
+    /// Installs the root CA in the booted iOS Simulator.
+    pub fn trust_simulator(&self) -> Result<(), String> {
+        let output = Command::new("/usr/bin/xcrun")
+            .args(["simctl", "keychain", "booted", "add-root-cert"])
+            .arg(self.dir.join("ca.pem"))
+            .output()
+            .map_err(|e| e.to_string())?;
+        if output.status.success() {
+            return Ok(());
+        }
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
     }
 
     /// Saves the traffic as a ProxyDude session, or as HAR for other tools.

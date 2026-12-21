@@ -64,27 +64,23 @@ async fn reverse_request(
     response
 }
 
-pub fn reverse(
+pub async fn reverse(
     listener: TcpListener,
     shared: Arc<Shared>,
     client: Client<crate::HttpsConnector, Body>,
     port: u16,
-) -> impl Future<Output = ()> {
-    async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            let (shared, client) = (shared.clone(), client.clone());
-            tokio::spawn(async move {
-                let service = service_fn(move |request| {
-                    let (shared, client) = (shared.clone(), client.clone());
-                    async move {
-                        Ok::<_, Infallible>(reverse_request(shared, client, port, request).await)
-                    }
-                });
-                let _ = auto::Builder::new(TokioExecutor::new())
-                    .serve_connection(TokioIo::new(stream), service)
-                    .await;
+) {
+    while let Ok((stream, _)) = listener.accept().await {
+        let (shared, client) = (shared.clone(), client.clone());
+        tokio::spawn(async move {
+            let service = service_fn(move |request| {
+                let (shared, client) = (shared.clone(), client.clone());
+                async move { Ok::<_, Infallible>(reverse_request(shared, client, port, request).await) }
             });
-        }
+            let _ = auto::Builder::new(TokioExecutor::new())
+                .serve_connection(TokioIo::new(stream), service)
+                .await;
+        });
     }
 }
 

@@ -32,9 +32,36 @@ The CA and its key are in `~/Library/Application Support/dev.proxydude.app`. Any
 
 ## Features
 
-HTTP/1.1, HTTP/2 and WebSocket capture, filter/search, request and response breakpoints, map local, map remote, composer and repeat, SSL proxying list, sessions, HAR import/export, system proxy.
+- HTTP/1.1, HTTP/2 and WebSocket capture, grouped by app and domain, with search and filters
+- Request and response breakpoints, map local, map remote, block list, allow list
+- Composer, repeat, diff, copy as cURL, fetch or Python
+- JavaScript scripting, network conditions, DNS overrides
+- Reverse proxy, upstream HTTP or SOCKS5 proxy, local SOCKS5 server
+- GraphQL and schema-less Protobuf/gRPC views
+- Sessions, HAR import/export, system proxy, root CA setup for the iOS Simulator
 
-Not yet: scripting, block/allow lists, network throttling, DNS spoofing, reverse/external/SOCKS proxy, Protobuf, GraphQL, diff, code generation, iOS device and simulator setup.
+## Scripts
+
+Define either or both functions. Return the object to apply your changes.
+
+```js
+function onRequest(request) {          // method, url, headers, body
+  request.headers['x-debug'] = '1';
+  return request;
+}
+function onResponse(response, request) { // status, headers, body
+  return response;
+}
+```
+
+Scripts have no file or network access, and are stopped after 2 seconds. `body` is `null` for binary content.
+
+## Limits
+
+- Physical iOS devices are not supported: the proxy only listens on this Mac.
+- Protobuf is decoded without `.proto` files, so fields show as numbers.
+- WebSocket connections and `ws://` upstreams ignore the upstream proxy and DNS overrides.
+- SOCKS clients are inspected only for HTTPS hosts in the SSL proxying list and for plain `GET` traffic on them.
 
 Bodies are kept up to 2 MB, and traffic is held in memory until saved. Saved sessions and HAR files contain headers and bodies, including any credentials in them.
 

@@ -42,6 +42,8 @@ pub struct Flow {
     pub size: usize,
     pub duration: Option<u64>,
     pub state: State,
+    /// Name of the local process that made the request.
+    pub app: Option<String>,
     pub error: Option<String>,
     pub messages: Vec<Message>,
     #[serde(skip_deserializing)]

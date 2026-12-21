@@ -85,6 +85,16 @@ async fn open_session(app: AppHandle, core: Core<'_>) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn repeat(core: Core<'_>, id: u64) -> Result<(), String> {
+    core.repeat(id)
+}
+
+#[tauri::command]
+async fn trust_simulator(core: Core<'_>) -> Result<(), String> {
+    core.trust_simulator()
+}
+
+#[tauri::command]
 fn status(core: Core) -> Value {
     json!({ "port": core.port(), "systemProxy": core.system_proxy() })
 }
@@ -114,7 +124,9 @@ fn main() {
             open_session,
             status,
             set_system_proxy,
-            trust_ca
+            trust_ca,
+            repeat,
+            trust_simulator
         ])
         .setup(|app| {
             let dir = app.path().app_data_dir()?;

@@ -2,6 +2,7 @@ use crate::{
     Shared,
     flow::{Edit, Flow, Headers, Message, Paused, State, decode_body, now},
     net::dial,
+    process,
     rules::{Rules, any, matches},
     script,
     tee::tee,
@@ -258,7 +259,7 @@ impl Handler {
         mut req: Request<Body>,
     ) -> RequestOrResponse {
         if req.method() == Method::CONNECT {
-            return self.connect(req).await;
+            return self.connect(client, req).await;
         }
         let uri = req.uri().clone();
         let Some(host) = uri.host() else {
@@ -295,6 +296,7 @@ impl Handler {
             ..Flow::default()
         });
 
+        self.identify(client).await;
         if blocked {
             self.shared
                 .store
@@ -338,8 +340,41 @@ impl Handler {
         }
     }
 
+    /// Records the client's app name. Looked up once per connection, before forwarding,
+    /// while the client's socket is still open.
+    async fn identify(&self, client: Option<SocketAddr>) {
+        let Some(client) = client else { return };
+        let cached = self
+            .shared
+            .apps
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&client)
+            .cloned();
+        let name = match cached {
+            Some(name) => name,
+            None => {
+                let name = tokio::task::spawn_blocking(move || process::name(client))
+                    .await
+                    .ok()
+                    .flatten();
+                let mut apps = self.shared.apps.lock().unwrap_or_else(|e| e.into_inner());
+                if apps.len() >= 1000 {
+                    apps.clear();
+                }
+                apps.insert(client, name.clone());
+                name
+            }
+        };
+        self.shared.store.update(self.flow, |f| f.app = name);
+    }
+
     /// Hosts in the SSL list are left to hudsucker to decrypt; others are tunnelled here.
-    async fn connect(&mut self, mut req: Request<Body>) -> RequestOrResponse {
+    async fn connect(
+        &mut self,
+        client: Option<SocketAddr>,
+        mut req: Request<Body>,
+    ) -> RequestOrResponse {
         let Some(authority) = req.uri().authority().cloned() else {
             return reply(StatusCode::BAD_REQUEST, "text/plain", Vec::new()).into();
         };
@@ -372,6 +407,7 @@ impl Handler {
         } else {
             0
         };
+        self.identify(client).await;
         if blocked {
             self.shared.store.finish(self.flow, Some("blocked".into()));
             return reply(StatusCode::FORBIDDEN, "text/plain", Vec::new()).into();
