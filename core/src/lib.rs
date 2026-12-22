@@ -514,7 +514,18 @@ impl Engine {
         if f.req_body.len() >= flow::BODY_LIMIT {
             return Err("the request body was too large to keep, so it cannot be repeated".into());
         }
-        self.compose(&f.method, &f.url, f.req_headers, f.req_body).await
+        let new = self.compose(&f.method, &f.url, f.req_headers, f.req_body).await?;
+        self.inherit(new, id);
+        Ok(new)
+    }
+
+    /// A request sent from an existing one stays under the same device and is marked "Repeated".
+    pub fn inherit(&self, new: u64, from: u64) {
+        let Some(app) = self.shared.store.get(from).map(|f| f.app) else { return };
+        self.shared.store.update(new, |f| {
+            f.app = app;
+            f.edits.push("Repeated".into());
+        });
     }
 
     /// Installs the root CA in the booted iOS Simulator.

@@ -210,6 +210,8 @@ async fn proxy_end_to_end() {
     assert_ne!(engine.repeat(tls_id).await.unwrap(), 0);
     let repeated = wait_for(&engine, "/tls", 2).await;
     assert_eq!(repeated["status"], 200, "{repeated}");
+    assert_eq!(repeated["app"], engine.detail(tls_id).unwrap()["app"]);
+    assert_eq!(repeated["edits"][0], "Repeated");
     assert!(repeated["resBody"].as_str().unwrap().ends_with("GET /tls "), "{repeated}");
     let composed = engine
         .compose("GET", &format!("https://localhost:{secure}/composed"), vec![], String::new())

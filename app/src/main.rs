@@ -63,8 +63,13 @@ async fn send(
     url: String,
     headers: Headers,
     body: String,
+    from: Option<u64>,
 ) -> Result<u64, String> {
-    core.compose(&method, &url, headers, body).await
+    let id = core.compose(&method, &url, headers, body).await?;
+    if let Some(from) = from {
+        core.inherit(id, from);
+    }
+    Ok(id)
 }
 
 // File paths only ever come from native dialogs, never from the web view.

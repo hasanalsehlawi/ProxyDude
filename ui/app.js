@@ -861,7 +861,7 @@ function inspector() {
           inspector();
         })),
       !connect && button('Edit & Repeat', () =>
-        composer({ method: f.method, url: f.url, headers: f.reqHeaders, body: f.reqBody, response: f })),
+        composer({ method: f.method, url: f.url, headers: f.reqHeaders, body: f.reqBody, response: f, from: f.id })),
     ),
     f.error && el('div', { className: 'error', textContent: f.error }),
     f.paused ? breakpointForm(f.id, f.paused)
@@ -956,7 +956,7 @@ function responseView(f) {
     f.resPreview ? previewView(f.resPreview) : bodyView(f.resBody, f.resHeaders, f.resTruncated, f.resBytes));
 }
 
-function composer({ method = 'GET', url = '', headers = [], body = '', response = null } = {}) {
+function composer({ method = 'GET', url = '', headers = [], body = '', response = null, from = null } = {}) {
   const m = field('Method', method);
   const u = field('URL', url);
   const h = field('Headers', headerText(headers), 6);
@@ -973,7 +973,7 @@ function composer({ method = 'GET', url = '', headers = [], body = '', response 
       el('div', { className: 'row' }, button('Send', async () => {
         out.replaceChildren(responseView({ state: 'pending' }));
         const id = await invoke('send', {
-          method: m.input.value, url: u.input.value, headers: parseHeaders(h.input.value), body: b.input.value,
+          method: m.input.value, url: u.input.value, headers: parseHeaders(h.input.value), body: b.input.value, from,
         });
         await refresh();
         if (id) {
@@ -1315,7 +1315,7 @@ function multiMenu(cell, rules) {
       ['CSV', () => copy(table(rows, false), 'CSV'), {}]] }],
     '---',
     [one ? 'Repeat' : `Repeat ${n} selected Requests`, repeatChosen, { icon: '↻', shortcut: '⌘↩', disabled: !reqs.length }],
-    ['Edit and Repeat…', () => composer({ method: f.method, url: f.url, headers: detail?.reqHeaders ?? [], body: detail?.reqBody, response: detail }), { shortcut: '⌥⌘↩', disabled: !one || f.method === 'CONNECT' || detail?.id !== f.id }],
+    ['Edit and Repeat…', () => composer({ method: f.method, url: f.url, headers: detail?.reqHeaders ?? [], body: detail?.reqBody, response: detail, from: f.id }), { shortcut: '⌥⌘↩', disabled: !one || f.method === 'CONNECT' || detail?.id !== f.id }],
     '---',
     [rows.every((r) => pinned.has(r.id)) ? 'Unpin' : 'Pin', () => {
       const unpin = rows.every((r) => pinned.has(r.id));
@@ -1389,7 +1389,7 @@ function menuItems(f) {
     ['Copy Response Body', () => copy(f.resBody ?? '', 'response body'), { disabled: !f.resBody }],
     sep,
     ['Repeat', () => repeatIds([f.id])],
-    ['Edit & Repeat…', () => composer({ method: f.method, url: f.url, headers: f.reqHeaders, body: f.reqBody, response: f })],
+    ['Edit & Repeat…', () => composer({ method: f.method, url: f.url, headers: f.reqHeaders, body: f.reqBody, response: f, from: f.id })],
     ['Copy as Code…', () => codeView(f)],
     sep,
     ['Highlight All Matching…', () => highlightSheet(f)],
@@ -1575,7 +1575,7 @@ document.onkeydown = run(async (e) => {
     if (hit(key === 'c' && !e.shiftKey && !window.getSelection().toString(), copyUrls)) return;
     if (hit(key === 'c' && e.shiftKey && picked.size === 1 && detail, () => copy(GENERATORS.cURL(detail), 'cURL command'))) return;
     if (hit(e.key === 'Enter' && !e.altKey, repeatChosen)) return;
-    if (hit(e.key === 'Enter' && e.altKey && picked.size === 1 && detail, () => composer({ method: detail.method, url: detail.url, headers: detail.reqHeaders, body: detail.reqBody, response: detail }))) return;
+    if (hit(e.key === 'Enter' && e.altKey && picked.size === 1 && detail, () => composer({ method: detail.method, url: detail.url, headers: detail.reqHeaders, body: detail.reqBody, response: detail, from: detail.id }))) return;
     if (hit(key === 's' && e.shiftKey, () => exportChosen(true))) return;
     if (hit(key === 'l', commentChosen)) return;
   }
