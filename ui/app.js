@@ -1442,6 +1442,8 @@ async function settings() {
       select.onchange = () => { localStorage.setItem('font', select.value); applyFont(); };
       return select;
     })()),
+    row('Theme', 'Colour scheme for the whole app, including the body viewers.', null),
+    themePicker(),
     el('h3', { textContent: 'Certificate' }),
     row('Trust on this Mac', 'Add the ProxyDude certificate to your login keychain.', button('Trust', async () => { await invoke('trust_ca'); notify('Certificate trusted'); })),
     row('Trust in iOS Simulator', 'Install it in the booted simulator.', button('Install', async () => { await invoke('trust_simulator'); notify('Certificate installed in the Simulator'); })),
@@ -1575,6 +1577,78 @@ async function indicators() {
 }
 run(indicators)();
 setInterval(run(indicators), 4000);
+
+/* Theme */
+
+const KEYS = ['bg', 'panel', 'line', 'text', 'dim', 'accent', 'green', 'orange', 'red', 'purple', 'teal'];
+const palette = (scheme, ...v) => ({ scheme, vars: Object.fromEntries(KEYS.map((k, i) => [k, v[i]])) });
+const THEMES = {
+  system: { label: 'System' },
+  light: { label: 'Light', scheme: 'light' },
+  dark: { label: 'Dark', scheme: 'dark' },
+  dracula: { label: 'Dracula', ...palette('dark', '#282a36', '#21222c', '#44475a', '#f8f8f2', '#9aa3c7', '#bd93f9', '#50fa7b', '#ffb86c', '#ff5555', '#ff79c6', '#8be9fd') },
+  nord: { label: 'Nord', ...palette('dark', '#2e3440', '#3b4252', '#4c566a', '#eceff4', '#a3adc2', '#88c0d0', '#a3be8c', '#d08770', '#bf616a', '#b48ead', '#8fbcbb') },
+  onedark: { label: 'One Dark', ...palette('dark', '#282c34', '#21252b', '#3e4451', '#abb2bf', '#7f848e', '#61afef', '#98c379', '#d19a66', '#e06c75', '#c678dd', '#56b6c2') },
+  monokai: { label: 'Monokai', ...palette('dark', '#272822', '#1e1f1c', '#3e3d32', '#f8f8f2', '#a59f85', '#66d9ef', '#a6e22e', '#fd971f', '#f92672', '#ae81ff', '#a1efe4') },
+  githubdark: { label: 'GitHub Dark', ...palette('dark', '#0d1117', '#161b22', '#30363d', '#e6edf3', '#8b949e', '#2f81f7', '#3fb950', '#d29922', '#f85149', '#a371f7', '#56d4dd') },
+  solardark: { label: 'Solarized Dark', ...palette('dark', '#002b36', '#073642', '#12505f', '#93a1a1', '#7a9094', '#268bd2', '#859900', '#cb4b16', '#dc322f', '#6c71c4', '#2aa198') },
+  githublight: { label: 'GitHub Light', ...palette('light', '#ffffff', '#f6f8fa', '#d0d7de', '#1f2328', '#656d76', '#0969da', '#1a7f37', '#bc4c00', '#cf222e', '#8250df', '#1b7c83') },
+  solarlight: { label: 'Solarized Light', ...palette('light', '#fdf6e3', '#eee8d5', '#ddd6c1', '#586e75', '#7b8e93', '#268bd2', '#6f7f00', '#b5400f', '#dc322f', '#6c71c4', '#1f8a82') },
+};
+const themeChoice = () => (THEMES[localStorage.getItem('theme')] ? localStorage.getItem('theme') : 'system');
+const accentChoice = () => (/^#[0-9a-f]{6}$/i.test(localStorage.getItem('accent') ?? '') ? localStorage.getItem('accent') : '');
+
+function applyTheme() {
+  const root = document.documentElement;
+  const id = themeChoice();
+  const theme = THEMES[id];
+  root.dataset.theme = id;
+  for (const key of KEYS) root.style.removeProperty(`--${key}`);
+  root.style.removeProperty('--hover');
+  root.style.colorScheme = theme.scheme ?? 'light dark';
+  if (theme.vars) {
+    for (const [key, value] of Object.entries(theme.vars)) root.style.setProperty(`--${key}`, value);
+    root.style.setProperty('--hover', theme.scheme === 'dark' ? '#ffffff0d' : '#00000009');
+  }
+  const accent = accentChoice();
+  if (accent) root.style.setProperty('--accent', accent);
+}
+applyTheme();
+
+function themePicker() {
+  const grid = el('div', { className: 'themes' });
+  const swatches = (id) => {
+    const t = THEMES[id];
+    const v = t.vars ?? (t.scheme === 'dark'
+      ? { bg: '#1e1e20', text: '#e8e8ea', accent: '#0a84ff', green: '#32d74b', orange: '#ff9f0a' }
+      : { bg: '#ffffff', text: '#1d1d1f', accent: '#0a6cff', green: '#1a8f3c', orange: '#b86200' });
+    return t.scheme || t.vars ? [v.bg, v.accent, v.green, v.orange, v.text] : ['#ffffff', '#1e1e20', '#0a84ff', '#32d74b', '#ff9f0a'];
+  };
+  const mark = () => grid.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.id === themeChoice()));
+  for (const id of Object.keys(THEMES)) {
+    const card = el('button', { type: 'button', className: 'theme', title: THEMES[id].label },
+      el('span', { className: 'chips' }, ...swatches(id).map((c) => el('i', { style: `background:${c}` }))),
+      el('span', { textContent: THEMES[id].label }));
+    card.dataset.id = id;
+    card.onclick = () => {
+      localStorage.setItem('theme', id);
+      applyTheme();
+      mark();
+    };
+    grid.append(card);
+  }
+  mark();
+  const picker = el('input', { type: 'color', value: accentChoice() || '#0a84ff', title: 'Accent colour' });
+  picker.oninput = () => {
+    localStorage.setItem('accent', picker.value);
+    applyTheme();
+  };
+  const reset = button('Reset accent', () => {
+    localStorage.removeItem('accent');
+    applyTheme();
+  });
+  return el('div', {}, grid, el('div', { className: 'accentrow' }, el('span', { textContent: 'Accent colour' }), picker, reset));
+}
 
 /* Font */
 
