@@ -516,71 +516,106 @@ function xmlTree(doc, q, mode) {
   return node(doc.documentElement, `/${doc.documentElement.tagName}`, 0) ?? placeholder('No matches');
 }
 
-function bodyView(body, headers = [], truncated = false) {
-  if (body === null) return placeholder('Binary body');
-  if (!body) return placeholder('No body');
-  const type = contentType(headers);
-  let label = 'Text';
-  let data = null; // parsed JSON, or an XML document
-  let pretty = null;
-  if (body.length < FORMAT_LIMIT && !truncated) {
-    if (/json/.test(type) || /^\s*[[{]/.test(body)) {
-      try {
-        data = JSON.parse(body);
-        pretty = () => { const text = JSON.stringify(data, null, 2); return text.length < HIGHLIGHT_LIMIT ? highlight(text) : el('pre', { textContent: text }); };
-        label = 'JSON';
-      } catch {
-        data = null;
-      }
-    }
-    if (!data && (/xml|html|svg/.test(type) || /^\s*<[?!a-z]/i.test(body))) {
-      pretty = () => el('pre', { textContent: formatMarkup(body) });
-      label = /html/.test(type) ? 'HTML' : 'XML';
-      if (label === 'XML') {
-        const doc = new DOMParser().parseFromString(body, 'application/xml');
-        if (!doc.querySelector('parsererror') && doc.documentElement) data = doc;
-      }
-    }
-    if (!pretty && /x-www-form-urlencoded/.test(type)) {
-      pretty = () => pairs([...new URLSearchParams(body)]);
-      label = 'Form';
+const VIEWS = ['Auto', 'JSON', 'XML', 'HTML', 'Form', 'Text', 'Hex'];
+
+function hexDump(bytes) {
+  const lines = [];
+  for (let i = 0; i < bytes.length; i += 16) {
+    const row = bytes.slice(i, i + 16);
+    const hex = [...row].map((b) => b.toString(16).padStart(2, '0')).join(' ').padEnd(47);
+    const ascii = [...row].map((b) => (b >= 32 && b < 127 ? String.fromCharCode(b) : '.')).join('');
+    lines.push(`${i.toString(16).padStart(8, '0')}  ${hex}  ${ascii}`);
+  }
+  return lines.join('\n');
+}
+
+/** Builds the view for one type; `null` when the body cannot be shown that way. */
+function makeView(type, body, ctype, bytes) {
+  if (type === 'Hex') {
+    const data = bytes ? Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0)) : new TextEncoder().encode(body ?? '').slice(0, 65536);
+    return { label: 'Hex', pretty: () => el('pre', { textContent: hexDump(data) }) };
+  }
+  if (body === null) return null;
+  if (type === 'JSON') {
+    try {
+      const data = JSON.parse(body);
+      return { label: 'JSON', data, pretty: () => { const text = JSON.stringify(data, null, 2); return text.length < HIGHLIGHT_LIMIT ? highlight(text) : el('pre', { textContent: text }); } };
+    } catch {
+      return null;
     }
   }
-  pretty ??= () => el('pre', { textContent: body });
+  if (type === 'XML') {
+    const doc = new DOMParser().parseFromString(body, 'application/xml');
+    if (doc.querySelector('parsererror') || !doc.documentElement) return null;
+    return { label: 'XML', data: doc, pretty: () => el('pre', { textContent: formatMarkup(body) }) };
+  }
+  if (type === 'HTML') return { label: 'HTML', pretty: () => el('pre', { textContent: formatMarkup(body) }) };
+  if (type === 'Form') return { label: 'Form', pretty: () => pairs([...new URLSearchParams(body)]) };
+  return { label: 'Text', pretty: () => el('pre', { textContent: body }) };
+}
+
+function detectView(body, ctype, bytes) {
+  if (body === null) return bytes ? 'Hex' : null;
+  if (body.length >= FORMAT_LIMIT) return 'Text';
+  if ((/json/.test(ctype) || /^\s*[[{]/.test(body)) && makeView('JSON', body)) return 'JSON';
+  if (/html/.test(ctype)) return 'HTML';
+  if ((/xml|svg/.test(ctype) || /^\s*<[?!a-z]/i.test(body)) && makeView('XML', body)) return 'XML';
+  if (/^\s*<[?!a-z]/i.test(body)) return 'HTML';
+  if (/x-www-form-urlencoded/.test(ctype)) return 'Form';
+  return 'Text';
+}
+
+function bodyView(body, headers = [], truncated = false, bytes = null) {
+  const ctype = contentType(headers);
+  if (body === null && !bytes) return placeholder('Binary body');
+  if (body !== null && !body) return placeholder('No body');
+  const auto = truncated ? 'Text' : detectView(body, ctype, bytes);
+  const state = { type: 'Auto', tree: localStorage.getItem('bodyMode') !== 'pretty', mode: '', q: '' };
   const box = el('div', { className: 'bodybox' });
-  const state = { tree: localStorage.getItem('bodyMode') !== 'pretty', mode: '', q: '' };
-  const draw = () => {
-    box.replaceChildren(data && state.tree
-      ? el('div', { className: 'tree' }, data.nodeType ? xmlTree(data, state.q, state.mode) : jsonTree(data, state.q, state.mode))
-      : pretty());
+  const bar = el('div', { className: 'bodybar' });
+  const toggle = button('', () => {
+    state.tree = !state.tree;
+    localStorage.setItem('bodyMode', state.tree ? 'tree' : 'pretty');
+    draw();
+  });
+  const expand = button('Expand all', () => { state.mode = 'all'; draw(); });
+  const collapse = button('Collapse all', () => { state.mode = 'none'; draw(); });
+  const search = el('input', { type: 'search', placeholder: 'Search', spellcheck: false, className: 'treesearch' });
+  search.oninput = () => {
+    state.q = search.value.trim().toLowerCase();
+    state.mode = '';
+    draw();
   };
-  const bar = el('div', { className: 'bodybar' }, el('small', { textContent: label }));
-  if (data) {
-    const search = el('input', { type: 'search', placeholder: 'Search', spellcheck: false, className: 'treesearch' });
-    search.oninput = () => {
-      state.q = search.value.trim().toLowerCase();
-      state.mode = '';
-      draw();
-    };
-    const toggle = button(state.tree ? 'Pretty' : 'Tree', () => {
-      state.tree = !state.tree;
-      localStorage.setItem('bodyMode', state.tree ? 'tree' : 'pretty');
-      toggle.textContent = state.tree ? 'Pretty' : 'Tree';
-      for (const x of [search, expand, collapse]) x.hidden = !state.tree;
-      draw();
-    });
-    const expand = button('Expand all', () => { state.mode = 'all'; draw(); });
-    const collapse = button('Collapse all', () => { state.mode = 'none'; draw(); });
-    for (const x of [search, expand, collapse]) x.hidden = !state.tree;
-    bar.append(toggle, expand, collapse, search);
+  const select = el('select', { className: 'viewtype', title: 'View as', ariaLabel: 'View as' },
+    ...VIEWS.map((v) => el('option', { value: v, textContent: v === 'Auto' ? `Auto (${auto})` : v })));
+  select.onchange = () => {
+    state.type = select.value;
+    draw();
+  };
+  const copyButton = button('Copy', async () => { await navigator.clipboard.writeText(body ?? ''); notify('Body copied'); });
+  const notice = el('div', { className: 'error' });
+
+  function draw() {
+    const wanted = state.type === 'Auto' ? auto : state.type;
+    let view = makeView(wanted, body, ctype, bytes);
+    notice.textContent = '';
+    if (!view) {
+      notice.textContent = `Cannot show this body as ${wanted}.`;
+      view = body === null ? makeView('Hex', body, ctype, bytes) : makeView('Text', body, ctype, bytes);
+    } else if (truncated) {
+      notice.textContent = 'This body was larger than the 16 MB capture limit and was cut, so it may be incomplete.';
+    } else if (state.type === 'Auto' && body && body.length >= FORMAT_LIMIT) {
+      notice.textContent = 'This body is too large to format (over 12 MB), so it is shown as plain text.';
+    }
+    const tree = !!view.data && state.tree;
+    toggle.textContent = state.tree ? 'Pretty' : 'Tree';
+    for (const x of [toggle, expand, collapse, search]) x.hidden = x === toggle ? !view.data : !tree;
+    bar.replaceChildren(el('small', { textContent: view.label }), select, toggle, expand, collapse, search, copyButton);
+    box.replaceChildren(tree
+      ? el('div', { className: 'tree' }, view.data.nodeType ? xmlTree(view.data, state.q, state.mode) : jsonTree(view.data, state.q, state.mode))
+      : view.pretty());
   }
-  bar.append(button('Copy', async () => { await navigator.clipboard.writeText(body); notify('Body copied'); }));
   draw();
-  const notice = truncated
-    ? el('div', { className: 'error', textContent: 'This body was larger than the 16 MB capture limit and was cut, so it is shown as plain text.' })
-    : body.length >= FORMAT_LIMIT
-      ? el('div', { className: 'error', textContent: 'This body is too large to format (over 12 MB), so it is shown as plain text.' })
-      : null;
   return el('div', {}, bar, notice, box);
 }
 
@@ -625,7 +660,7 @@ function inspector() {
     Headers: () => pairs(f.reqHeaders),
     Query: () => pairs([...url.searchParams]),
     Cookies: () => pairs(cookies(f.reqHeaders, 'cookie', true)),
-    Body: () => bodyView(f.reqBody, f.reqHeaders),
+    Body: () => bodyView(f.reqBody, f.reqHeaders, false, f.reqBytes),
     ...(f.reqPreview && { Preview: () => previewView(f.reqPreview) }),
     ...(graphql && {
       GraphQL: () => el('div', {},
@@ -642,7 +677,7 @@ function inspector() {
           el('span', { className: m.fromClient ? 'blue' : 'green', textContent: m.fromClient ? '↑' : '↓' }),
           el('span', { textContent: m.text })))),
     }),
-    Body: () => (f.status ? bodyView(f.resBody, f.resHeaders, f.resTruncated) : placeholder(f.state === 'error' ? 'No response' : 'Waiting…')),
+    Body: () => (f.status ? bodyView(f.resBody, f.resHeaders, f.resTruncated, f.resBytes) : placeholder(f.state === 'error' ? 'No response' : 'Waiting…')),
     ...(f.resPreview && { Preview: () => previewView(f.resPreview) }),
     ...(f.resProto && { Protobuf: () => el('pre', { textContent: f.resProto }) }),
     Headers: () => pairs(f.resHeaders),
@@ -755,7 +790,7 @@ function responseView(f) {
     el('div', { className: 'summary' }, badge(f.status, statusColor(f.status)),
       el('span', { className: 'dim', textContent: [duration(f.duration), size(f.size)].filter(Boolean).join(' · ') })),
     el('details', {}, el('summary', { textContent: `Headers (${f.resHeaders.length})` }), pairs(f.resHeaders)),
-    f.resPreview ? previewView(f.resPreview) : bodyView(f.resBody, f.resHeaders, f.resTruncated));
+    f.resPreview ? previewView(f.resPreview) : bodyView(f.resBody, f.resHeaders, f.resTruncated, f.resBytes));
 }
 
 function composer({ method = 'GET', url = '', headers = [], body = '', response = null } = {}) {

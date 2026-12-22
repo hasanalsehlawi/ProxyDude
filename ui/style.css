@@ -322,3 +322,5 @@ th.sorted { color: var(--text); }
 th.sorted::after { content: "▲"; margin-left: 5px; font-size: 8px; color: var(--accent); }
 th.sorted[data-dir="desc"]::after { content: "▼"; }
 .more { margin: 4px 0 4px 14px; font-size: 11px; }
+.viewtype { font-size: 11px; padding: 1px 4px; }
+.bodybar .error:empty, .error:empty { display: none; }

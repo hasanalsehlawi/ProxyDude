@@ -114,6 +114,13 @@ fn serve_proxy(
     Ok(())
 }
 
+/// The first bytes of a binary body (base64), for the hex view. Text bodies need none.
+fn sample(body: &[u8], headers: &Headers) -> Option<String> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let bytes = flow::decode_bytes(body, headers)?;
+    (String::from_utf8(bytes.clone()).is_err()).then(|| STANDARD.encode(&bytes[..bytes.len().min(64 * 1024)]))
+}
+
 /// An image body as a data URL, for display. Other types have no preview.
 fn preview(body: &[u8], headers: &Headers) -> Option<String> {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -272,6 +279,8 @@ impl Engine {
         let proto = |body: &[u8], headers: &Headers| {
             proto::decode(body, flow::header(headers, "content-type")?)
         };
+        value["reqBytes"] = json!(sample(&f.req_body, &f.req_headers));
+        value["resBytes"] = json!(sample(&f.res_body, &f.res_headers));
         value["resTruncated"] = json!(f.res_body.len() >= flow::BODY_LIMIT && f.size > f.res_body.len());
         value["reqPreview"] = json!(preview(&f.req_body, &f.req_headers));
         value["resPreview"] = json!(preview(&f.res_body, &f.res_headers));
