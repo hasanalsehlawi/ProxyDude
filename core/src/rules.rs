@@ -93,8 +93,32 @@ pub fn any(patterns: &[String], url: &str) -> bool {
     patterns.iter().any(|p| matches(p, url))
 }
 
-/// Case-insensitive glob where `*` matches any run of characters.
+/// Case-insensitive glob where `*` matches any run of characters. A URL also matches
+/// with its default port (`:443` for https, `:80` for http) written or left out.
 pub fn matches(pattern: &str, value: &str) -> bool {
+    glob(pattern, value) || default_port_forms(value).iter().any(|v| glob(pattern, v))
+}
+
+fn default_port_forms(url: &str) -> Vec<String> {
+    let Some((scheme, rest)) = url.split_once("://") else { return Vec::new() };
+    let port = match scheme.to_ascii_lowercase().as_str() {
+        "https" | "wss" => "443",
+        "http" | "ws" => "80",
+        _ => return Vec::new(),
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    let suffix = format!(":{port}");
+    match authority.strip_suffix(&suffix) {
+        Some(host) => vec![format!("{scheme}://{host}{tail}")],
+        None if !authority.contains('@') && !authority.ends_with(']') && !authority.contains(':') => {
+            vec![format!("{scheme}://{authority}{suffix}{tail}")]
+        }
+        None => Vec::new(),
+    }
+}
+
+fn glob(pattern: &str, value: &str) -> bool {
     let (pattern, value) = (pattern.to_lowercase(), value.to_lowercase());
     let mut parts = pattern.split('*');
     let Some(mut rest) = value.strip_prefix(parts.next().unwrap_or_default()) else {
@@ -124,5 +148,15 @@ mod tests {
         assert!(matches("*", ""));
         assert!(!matches("a*a", "a"));
         assert!(!matches("example.com", "example.com.evil.io"));
+    }
+
+    #[test]
+    fn default_ports_are_optional() {
+        assert!(matches("https://a.io/api/*", "https://a.io:443/api/x"));
+        assert!(matches("https://a.io:443/api/*", "https://a.io/api/x"));
+        assert!(matches("http://a.io/*", "http://a.io:80/x"));
+        assert!(!matches("https://a.io:8443/*", "https://a.io/x"));
+        assert!(!matches("https://a.io/*", "https://a.io:8443/x"));
+        assert!(!matches("https://a.io/*", "http://a.io:443/x"));
     }
 }

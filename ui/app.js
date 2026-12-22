@@ -288,6 +288,15 @@ const saveHighlights = () => {
 };
 const matchers = new Map();
 const noScheme = (text) => text.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+/** The URL as shown, plus the same URL with its default port (:443 / :80) removed or added, so a rule matches either way. */
+function urlForms(url) {
+  const m = /^(https?|wss?):\/\/([^/?#]*)(.*)$/i.exec(url);
+  if (!m) return [noScheme(url)];
+  const port = /^(https|wss)$/i.test(m[1]) ? '443' : '80';
+  const bare = m[2].replace(new RegExp(`:${port}$`), '');
+  return [noScheme(url), bare === m[2] ? (m[2].includes(':') ? null : `${m[2]}:${port}`) : bare].filter(Boolean).map((h, i) => (i ? h + m[3] : h));
+}
+const matchesRule = (re, regex, url) => (regex ? re.test(url) : urlForms(url).some((u) => re.test(u)));
 function matcher(rule) {
   const key = `${rule.regex ? 'r' : 'w'}${rule.pattern}`;
   if (!matchers.has(key)) {
@@ -300,7 +309,7 @@ function matcher(rule) {
   }
   return matchers.get(key);
 }
-const ruleColor = (f) => highlights.find((r) => matcher(r)?.test(r.regex ? f.url : noScheme(f.url)))?.color;
+const ruleColor = (f) => highlights.find((r) => matcher(r) && matchesRule(matcher(r), r.regex, f.url))?.color;
 
 function highlightForm(initial, done) {
   let color = 'yellow';
@@ -315,7 +324,7 @@ function highlightForm(initial, done) {
   const count = () => {
     const text = pattern.input.value.trim();
     const re = text ? matcher({ pattern: text, regex: regex.checked }) : null;
-    hint.textContent = !text ? '' : !re ? 'Invalid pattern' : `Matches ${flows.filter((f) => re.test(regex.checked ? f.url : noScheme(f.url))).length} of ${flows.length} requests now`;
+    hint.textContent = !text ? '' : !re ? 'Invalid pattern' : `Matches ${flows.filter((f) => matchesRule(re, regex.checked, f.url)).length} of ${flows.length} requests now`;
   };
   pattern.input.oninput = regex.onchange = count;
   count();
