@@ -185,3 +185,48 @@ dialog { animation: pop .14s ease-out; }
 ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text) 40%, transparent) padding-box; }
 ::-webkit-scrollbar-track { background: transparent; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Context menu and highlights */
+.menu { position: fixed; z-index: 10; min-width: 250px; padding: 5px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(24px); box-shadow: 0 12px 36px #0005; animation: pop .1s ease-out; }
+.menu > button { display: block; width: 100%; padding: 5px 10px; border: 0; border-radius: 6px; background: none; box-shadow: none; text-align: left; }
+.menu > button:hover:not(:disabled), .menu > button:focus-visible { background: var(--accent); color: #fff; outline: 0; }
+.menu > button:disabled { color: var(--dim); opacity: .55; }
+.menu > button.danger { color: var(--red); }
+.menu > button.danger:hover { background: var(--red); color: #fff; }
+.menu-sep { height: 1px; margin: 5px 6px; background: var(--line); }
+.menu-colors { display: flex; align-items: center; gap: 7px; padding: 5px 10px; }
+.menu-colors span { flex: 1; }
+.swatch { width: 16px; height: 16px; padding: 0; border-radius: 50%; border: 2px solid transparent; background: currentColor; box-shadow: none; }
+.swatch.on { border-color: var(--text); }
+.swatch.none { display: grid; place-items: center; background: none; color: var(--dim); font-size: 9px; border: 1px solid var(--line); }
+.menu-colors .red { color: #ff453a; } .menu-colors .orange { color: #ff9f0a; } .menu-colors .yellow { color: #ffd60a; }
+.menu-colors .green { color: #32d74b; } .menu-colors .blue { color: #0a84ff; } .menu-colors .purple { color: #bf5af2; }
+tbody tr[data-color]:not(.selected) { background: color-mix(in srgb, var(--hl) 22%, transparent); box-shadow: inset 3px 0 var(--hl); }
+tr[data-color=red] { --hl: #ff453a; } tr[data-color=orange] { --hl: #ff9f0a; } tr[data-color=yellow] { --hl: #ffd60a; }
+tr[data-color=green] { --hl: #32d74b; } tr[data-color=blue] { --hl: #0a84ff; } tr[data-color=purple] { --hl: #bf5af2; }
+tbody tr[data-color].selected { box-shadow: inset 3px 0 var(--hl); }
+#notice { flex: 1; text-align: center; color: var(--accent); }
+
+/* Rules */
+dialog.wide { width: min(880px, 94vw); height: min(640px, 88vh); }
+dialog.wide[open] { display: flex; flex-direction: column; }
+dialog.wide .sheet-body { flex: 1; min-height: 0; padding: 0; }
+.rules { display: flex; height: 100%; }
+.rules-nav { width: 210px; flex: none; overflow: auto; padding: 8px; border-right: 1px solid var(--line); background: var(--panel); }
+.rules-tab { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 6px 10px; border: 0; border-radius: 6px; background: none; box-shadow: none; text-align: left; }
+.rules-tab:hover { background: var(--hover); }
+.rules-tab.active { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font-weight: 600; }
+.rules-tab small { min-width: 20px; padding: 0 6px; border-radius: 9px; background: color-mix(in srgb, var(--text) 10%, transparent); text-align: center; font-size: 10px; }
+.rules-pane { flex: 1; min-width: 0; overflow: auto; padding: 4px 22px 22px; }
+.rules-pane h2 { margin: 16px 0 4px; font-size: 18px; }
+.help { margin: 0 0 14px; color: var(--dim); line-height: 1.45; }
+.none { color: var(--dim); }
+.rule-list { border: 1px solid var(--line); border-radius: 8px; }
+.rule-list .rule { padding: 6px 10px; }
+.rule-list .rule:last-child { border-bottom: 0; }
+.card { display: block; margin-top: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.card .field:first-child { margin-top: 0; }
+.card .flag { display: inline-flex; margin: 4px 14px 10px 0; }
+form.card { display: block; }
+form.card button { margin-top: 6px; }
+.rules-pane h3 { margin: 18px 0 6px; font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .5px; }

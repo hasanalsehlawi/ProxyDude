@@ -34,6 +34,8 @@ The CA and its key are in `~/Library/Application Support/dev.proxydude.app`. Any
 
 - HTTP/1.1, HTTP/2 and WebSocket capture, grouped by app and domain, with search and filters
 - Request and response breakpoints, map local, map remote, block list, allow list
+- Right-click any request: mock this endpoint, map remote, breakpoint, block, highlight colour, repeat, copy as code, export selection as HAR, save response body, delete
+- Mock responses (fixed status, headers, body) and a Rules screen with one category at a time
 - Composer, repeat, diff, copy as cURL, fetch or Python
 - JavaScript scripting, network conditions, DNS overrides
 - Reverse proxy, upstream HTTP or SOCKS5 proxy, local SOCKS5 server

@@ -18,6 +18,13 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+let noticeTimer;
+function notify(text) {
+  $('notice').textContent = text;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => ($('notice').textContent = ''), 4000);
+}
+
 const run = (action) => async (...args) => {
   try {
     await action(...args);
@@ -76,6 +83,7 @@ function row(f) {
     ...cells.map((c) => el('td', {}, c)),
   );
   tr.dataset.id = f.id;
+  if (f.color) tr.dataset.color = f.color;
   return tr;
 }
 
@@ -376,6 +384,8 @@ function breakpointForm(id, paused) {
   );
 }
 
+$('sheet').onclose = () => $('sheet').classList.remove('wide');
+
 function sheet(title, ...content) {
   $('sheet').replaceChildren(
     el('div', { className: 'sheet-head' }, el('strong', { textContent: title }), button('Done', () => $('sheet').close())),
@@ -398,31 +408,117 @@ function composer({ method = 'GET', url = '', headers = [], body = '' } = {}) {
   }, { className: 'primary' }));
 }
 
-const SECTIONS = {
-  sslHosts: { title: 'SSL proxying list', fields: { value: 'Host, e.g. *.example.com' } },
-  block: { title: 'Block list', fields: { value: 'URL pattern' } },
-  allow: { title: 'Allow list (when not empty, only these are recorded)', fields: { value: 'URL pattern' } },
-  mapLocal: { title: 'Map local', fields: { pattern: 'URL pattern', file: 'Absolute file path' } },
-  mapRemote: { title: 'Map remote', fields: { pattern: 'URL pattern', target: 'Target URL' } },
-  breakpoints: { title: 'Breakpoints', fields: { pattern: 'URL pattern' }, flags: ['request', 'response'] },
-  scripts: {
-    title: 'Scripts',
-    fields: {
-      pattern: 'URL pattern',
-      code: 'function onRequest(request) { return request }\nfunction onResponse(response, request) { return response }',
-    },
-  },
-  throttles: {
-    title: 'Network conditions',
-    fields: { pattern: 'URL pattern', latency_ms: 'Latency ms', kbps: 'kbit/s (0 = full)' },
-    numbers: ['latency_ms', 'kbps'],
-  },
-  dns: { title: 'DNS overrides', fields: { host: 'Host', address: 'IP address' } },
-  reverse: { title: 'Reverse proxy', fields: { port: 'Local port', target: 'Target URL' }, numbers: ['port'] },
-};
-const PLAIN_LISTS = ['sslHosts', 'block', 'allow'];
+/* Rules: one category at a time */
 
-async function rulesView() {
+const urlPattern = (url) => {
+  const u = URL.parse(url);
+  return u ? `${u.origin}${u.pathname}*` : url;
+};
+
+async function addRule(key, item) {
+  const rules = await invoke('get_rules');
+  await invoke('set_rules', { rules: { ...rules, [key]: [...rules[key], item] } });
+}
+
+const PATTERN = ['pattern', 'URL pattern', 'https://api.example.com/v1/*'];
+const CATEGORIES = [
+  {
+    id: 'ssl', title: 'SSL Proxying', key: 'sslHosts', plain: true,
+    help: 'Hosts whose HTTPS traffic is decrypted. All other HTTPS traffic is tunnelled untouched.',
+    fields: [['value', 'Host', '*.example.com']],
+  },
+  {
+    id: 'mocks', title: 'Mock Responses', key: 'mocks',
+    help: 'Answer matching requests with a fixed response. The server is never contacted.',
+    fields: [PATTERN, ['status', 'Status', '200', { number: true, value: 200 }],
+      ['headers', 'Headers', 'content-type: application/json', { area: 3, optional: true, value: 'content-type: application/json' }],
+      ['body', 'Body', '{ "ok": true }', { area: 6, optional: true }]],
+    describe: (r) => `${r.pattern} → ${r.status}`,
+  },
+  {
+    id: 'mapLocal', title: 'Map Local', key: 'mapLocal',
+    help: 'Answer matching requests with a file from this Mac.',
+    fields: [PATTERN, ['file', 'File', '/Users/me/mock.json']],
+    describe: (r) => `${r.pattern} → ${r.file}`,
+  },
+  {
+    id: 'mapRemote', title: 'Map Remote', key: 'mapRemote',
+    help: 'Send matching requests to another server. A target without a path keeps the original path.',
+    fields: [PATTERN, ['target', 'Target URL', 'http://localhost:3000']],
+    describe: (r) => `${r.pattern} → ${r.target}`,
+  },
+  {
+    id: 'breakpoints', title: 'Breakpoints', key: 'breakpoints',
+    help: 'Pause matching requests or responses so you can edit them.',
+    fields: [PATTERN], flags: ['request', 'response'],
+    describe: (r) => `${r.pattern}  (${[r.request && 'request', r.response && 'response'].filter(Boolean).join(' + ') || 'off'})`,
+  },
+  {
+    id: 'scripts', title: 'Scripts', key: 'scripts',
+    help: 'JavaScript that can change matching requests and responses. Define onRequest(request) and/or onResponse(response, request).',
+    fields: [PATTERN, ['code', 'Code', '', { area: 8, value: 'function onRequest(request) {\n  return request;\n}\n' }]],
+    describe: (r) => `${r.pattern}  (${r.code.split('\n').length} lines)`,
+  },
+  {
+    id: 'block', title: 'Block List', key: 'block', plain: true,
+    help: 'Matching requests are answered with 403 and never reach the server.',
+    fields: [['value', 'URL pattern', 'https://ads.example.com/*']],
+  },
+  {
+    id: 'allow', title: 'Allow List', key: 'allow', plain: true,
+    help: 'When this list is not empty, only matching requests are recorded. Others still pass through.',
+    fields: [['value', 'URL pattern', 'https://api.example.com/*']],
+  },
+  {
+    id: 'throttles', title: 'Network Conditions', key: 'throttles',
+    help: 'Slow down matching requests. Set speed to 0 to add latency only.',
+    fields: [PATTERN, ['latency_ms', 'Latency (ms)', '500', { number: true, value: 0 }],
+      ['kbps', 'Download speed (kbit/s)', '256', { number: true, value: 0 }]],
+    describe: (r) => `${r.pattern}  ${r.latency_ms} ms, ${r.kbps ? `${r.kbps} kbit/s` : 'full speed'}`,
+  },
+  {
+    id: 'dns', title: 'DNS Overrides', key: 'dns',
+    help: 'Connect to a different IP address for a host. The Host header and certificate name stay the same.',
+    fields: [['host', 'Host', 'api.example.com'], ['address', 'IP address', '127.0.0.1']],
+    describe: (r) => `${r.host} → ${r.address}`,
+  },
+  {
+    id: 'reverse', title: 'Reverse Proxy', key: 'reverse',
+    help: 'Listen on a local port and forward everything to a server, recording it.',
+    fields: [['port', 'Local port', '8081', { number: true }], ['target', 'Target URL', 'https://api.example.com']],
+    describe: (r) => `localhost:${r.port} → ${r.target}`,
+  },
+  { id: 'proxy', title: 'Proxies', help: 'Send ProxyDude’s own traffic through another proxy, or let SOCKS5 clients connect.' },
+];
+
+let ruleCategory = 'ssl';
+
+function ruleForm(category, save) {
+  const inputs = category.fields.map(([name, label, hint, o = {}]) => {
+    const input = el(o.area ? 'textarea' : 'input', {
+      name, placeholder: hint, spellcheck: false, required: !o.optional, value: o.value ?? '',
+      ...(o.area ? { rows: o.area } : { type: o.number ? 'number' : 'text' }),
+    });
+    return { name, o, input, node: el('label', { className: 'field' }, label, input) };
+  });
+  const flags = (category.flags ?? []).map((name) => ({ name, input: el('input', { type: 'checkbox', checked: true }) }));
+  const form = el('form', { className: 'card' }, ...inputs.map((i) => i.node),
+    ...flags.map((f) => el('label', { className: 'flag' }, f.input, f.name)),
+    el('button', { className: 'primary', textContent: 'Add rule' }));
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const item = Object.fromEntries([
+      ...inputs.map(({ name, o, input }) => [name,
+        o.number ? Number(input.value) : name === 'headers' ? parseHeaders(input.value) : name === 'body' ? input.value : input.value.trim()]),
+      ...flags.map((f) => [f.name, f.input.checked]),
+    ]);
+    save(category.plain ? item.value : item);
+  };
+  return form;
+}
+
+async function rulesView(open = ruleCategory) {
+  ruleCategory = open;
   const rules = await invoke('get_rules');
   const error = el('div', { className: 'error' });
   const save = async (changes) => {
@@ -433,40 +529,202 @@ async function rulesView() {
       error.textContent = err.message ?? err; // the footer is behind the sheet
     }
   };
-  const sections = Object.entries(SECTIONS).map(([key, { title, fields, flags = [], numbers = [] }]) => {
-    const inputs = Object.entries(fields).map(([name, hint]) =>
-      el(name === 'code' ? 'textarea' : 'input', {
-        name, placeholder: hint, required: true, spellcheck: false,
-        ...(name === 'code' ? { rows: 5 } : { type: numbers.includes(name) ? 'number' : 'text' }),
-      }));
-    const boxes = flags.map((name) => el('input', { type: 'checkbox', name, checked: true }));
-    const form = el('form', { className: fields.code ? 'stacked' : '' }, ...inputs,
-      ...boxes.map((b) => el('label', { className: 'flag' }, b, b.name)), el('button', { textContent: 'Add' }));
-    form.onsubmit = (event) => {
-      event.preventDefault();
-      const item = Object.fromEntries([
-        ...inputs.map((i) => [i.name, numbers.includes(i.name) ? Number(i.value) : i.value.trim()]),
-        ...boxes.map((b) => [b.name, b.checked]),
-      ]);
-      save({ [key]: [...rules[key], PLAIN_LISTS.includes(key) ? item.value : item] });
-    };
-    const items = rules[key].map((rule, index) =>
-      el('div', { className: 'rule' },
-        el('span', {
-          textContent: typeof rule === 'string' ? rule : Object.entries(rule).map(([k, v]) => `${k}: ${v}`).join('  '),
-        }),
-        button('Remove', () => save({ [key]: rules[key].filter((_, i) => i !== index) }))));
-    return el('div', {}, el('h3', { textContent: title }), ...items, form);
+  const count = (c) => (c.key ? rules[c.key].length : (rules.upstream ? 1 : 0) + (rules.socksPort ? 1 : 0));
+  const category = CATEGORIES.find((c) => c.id === open);
+
+  const nav = el('nav', { className: 'rules-nav', 'aria-label': 'Rule types' }, ...CATEGORIES.map((c) =>
+    button('', () => rulesView(c.id), { className: `rules-tab${c.id === open ? ' active' : ''}` })));
+  nav.querySelectorAll('button').forEach((b, i) => {
+    const n = count(CATEGORIES[i]);
+    b.append(el('span', { textContent: CATEGORIES[i].title }));
+    if (n) b.append(el('small', { textContent: n }));
   });
 
-  const upstream = el('input', { value: rules.upstream, placeholder: 'http://host:port or socks5://host:port', spellcheck: false });
-  const socks = el('input', { type: 'number', min: 0, max: 65535, value: rules.socksPort });
-  const proxy = el('div', {}, el('h3', { textContent: 'Upstream proxy and SOCKS server' }),
-    el('label', { className: 'field' }, 'Send traffic through (empty = direct)', upstream),
-    el('label', { className: 'field' }, 'Local SOCKS5 port (0 = off)', socks),
-    button('Apply', () => save({ upstream: upstream.value.trim(), socksPort: Number(socks.value) })));
-  sheet('Rules', error, ...sections, proxy);
+  let body;
+  if (category.key) {
+    const list = rules[category.key];
+    const label = (r) => (typeof r === 'string' ? r : category.describe(r));
+    body = [
+      list.length
+        ? el('div', { className: 'rule-list' }, ...list.map((rule, index) =>
+          el('div', { className: 'rule' }, el('span', { textContent: label(rule) }),
+            button('Remove', () => save({ [category.key]: list.filter((_, i) => i !== index) })))))
+        : el('p', { className: 'none', textContent: 'No rules yet.' }),
+      el('h3', { textContent: 'Add a rule' }),
+      ruleForm(category, (item) => save({ [category.key]: [...list, item] })),
+    ];
+  } else {
+    const upstream = el('input', { value: rules.upstream, placeholder: 'http://host:port or socks5://host:port', spellcheck: false });
+    const socks = el('input', { type: 'number', min: 0, max: 65535, value: rules.socksPort });
+    body = [el('div', { className: 'card' },
+      el('label', { className: 'field' }, 'Upstream proxy (empty for a direct connection)', upstream),
+      el('label', { className: 'field' }, 'Local SOCKS5 server port (0 is off)', socks),
+      button('Apply', () => save({ upstream: upstream.value.trim(), socksPort: Number(socks.value) }), { className: 'primary' }))];
+  }
+
+  $('sheet').classList.add('wide');
+  sheet('Rules', el('div', { className: 'rules' }, nav,
+    el('div', { className: 'rules-pane' }, el('h2', { textContent: category.title }),
+      el('p', { className: 'help', textContent: category.help }), error, ...body)));
 }
+
+/* Context menu */
+
+const COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'];
+let menu = null;
+
+function closeMenu() {
+  menu?.remove();
+  menu = null;
+}
+
+function copy(text, what) {
+  navigator.clipboard.writeText(text);
+  notify(`Copied ${what}`);
+}
+
+async function mockSheet(f) {
+  const kept = (f.resHeaders ?? []).filter(([k]) => !/^(content-length|content-encoding|transfer-encoding|connection|date|server)$/i.test(k));
+  const mock = {
+    fields: [PATTERN, ['status', 'Status', '200', { number: true }], ['headers', 'Headers', '', { area: 4, optional: true }],
+      ['body', 'Body', '', { area: 10, optional: true }]],
+  };
+  const form = ruleForm(mock, async (item) => {
+    await addRule('mocks', item);
+    $('sheet').close();
+    notify(`Mocking ${item.pattern}`);
+  });
+  const values = { pattern: urlPattern(f.url), status: f.status ?? 200, headers: headerText(kept), body: f.resBody ?? '' };
+  for (const input of form.querySelectorAll('input[name], textarea[name]')) input.value = values[input.name];
+  form.lastChild.textContent = 'Mock this endpoint';
+  sheet('Mock this endpoint',
+    el('p', { className: 'help', textContent: 'Requests matching the pattern get this response instead of the real one. Edit anything below.' }),
+    f.resBody === null ? el('div', { className: 'error', textContent: 'The original body is binary, so it starts empty.' }) : null,
+    form);
+}
+
+function remoteSheet(f) {
+  const u = URL.parse(f.url);
+  const form = ruleForm({ fields: [PATTERN, ['target', 'Target URL', 'http://localhost:3000']] }, async (item) => {
+    await addRule('mapRemote', item);
+    $('sheet').close();
+    notify(`Mapping ${item.pattern}`);
+  });
+  const [pattern, target] = form.querySelectorAll('input');
+  pattern.value = urlPattern(f.url);
+  target.value = 'http://localhost:3000';
+  form.lastChild.textContent = 'Map this endpoint';
+  sheet('Map remote', el('p', { className: 'help', textContent: `Send requests to ${u?.host ?? 'this host'} somewhere else.` }), form);
+}
+
+function menuItems(f) {
+  const url = parseUrl(f.url);
+  const connect = f.method === 'CONNECT';
+  const visibleIds = visible().filter((x) => x.method !== 'CONNECT').map((x) => x.id);
+  const marked = compare === f.id;
+  const sep = '---';
+  if (connect) {
+    return [
+      ['Enable SSL Proxying', () => enableSsl(url.hostname).then(() => notify(`SSL proxying on for ${url.hostname}`))],
+      ['Block This Host', () => addRule('block', `https://${url.hostname}/*`).then(() => notify(`Blocking ${url.hostname}`))],
+      ['Copy Host', () => copy(url.hostname, 'host')],
+      sep,
+      ['Delete', () => invoke('delete_flow', { id: f.id }).then(refresh), { danger: true }],
+    ];
+  }
+  return [
+    ['Copy URL', () => copy(f.url, 'URL')],
+    ['Copy as cURL', () => copy(GENERATORS.cURL(f), 'cURL command')],
+    ['Copy Request Body', () => copy(f.reqBody ?? '', 'request body'), { disabled: !f.reqBody }],
+    ['Copy Response Body', () => copy(f.resBody ?? '', 'response body'), { disabled: !f.resBody }],
+    sep,
+    ['Repeat', () => invoke('repeat', { id: f.id }).then(refresh)],
+    ['Edit & Repeat…', () => composer({ method: f.method, url: f.url, headers: f.reqHeaders, body: f.reqBody })],
+    ['Copy as Code…', () => codeView(f)],
+    sep,
+    ['Mock This Endpoint…', () => mockSheet(f)],
+    ['Map Remote…', () => remoteSheet(f)],
+    ['Set Breakpoint', () => addRule('breakpoints', { pattern: urlPattern(f.url), request: true, response: true })
+      .then(() => notify(`Breakpoint set on ${urlPattern(f.url)}`))],
+    ['Block This URL', () => addRule('block', urlPattern(f.url)).then(() => notify(`Blocking ${urlPattern(f.url)}`))],
+    sep,
+    ['color'],
+    [marked ? 'Unmark for Diff' : (compare ? `Diff with #${compare}` : 'Mark for Diff'), () => {
+      if (compare && !marked) return diffView(compare, f.id);
+      compare = marked ? null : f.id;
+      inspector();
+    }],
+    sep,
+    ['Export This Request as HAR…', () => invoke('export_flows', { ids: [f.id] })],
+    ['Export Visible Requests as HAR…', () => invoke('export_flows', { ids: visibleIds })],
+    ['Save Response Body…', () => invoke('save_body', { id: f.id, response: true }), { disabled: !f.status }],
+    sep,
+    ['Delete', () => invoke('delete_flow', { id: f.id }).then(() => {
+      selected = detail = null;
+      inspector();
+      return refresh();
+    }), { danger: true }],
+  ];
+}
+
+function openMenu(x, y, f) {
+  closeMenu();
+  const entries = menuItems(f).map((item) => {
+    if (item === '---') return el('div', { className: 'menu-sep', role: 'separator' });
+    if (item[0] === 'color') {
+      const swatches = COLORS.map((c) => el('button', {
+        type: 'button', className: `swatch ${c}${f.color === c ? ' on' : ''}`, title: `Highlight ${c}`, ariaLabel: `Highlight ${c}`,
+        onclick: run(async () => {
+          closeMenu();
+          await invoke('set_color', { id: f.id, color: c });
+          await refresh();
+        }),
+      }));
+      swatches.push(el('button', {
+        type: 'button', className: 'swatch none', title: 'Remove highlight', ariaLabel: 'Remove highlight', textContent: '✕',
+        onclick: run(async () => {
+          closeMenu();
+          await invoke('set_color', { id: f.id, color: null });
+          await refresh();
+        }),
+      }));
+      return el('div', { className: 'menu-colors' }, el('span', { textContent: 'Highlight' }), ...swatches);
+    }
+    const [label, action, o = {}] = item;
+    return el('button', {
+      type: 'button', role: 'menuitem', textContent: label, disabled: !!o.disabled,
+      className: o.danger ? 'danger' : '', onclick: run(async () => {
+        closeMenu();
+        await action();
+      }),
+    });
+  });
+  menu = el('div', { className: 'menu', role: 'menu' }, ...entries);
+  document.body.append(menu);
+  const { width, height } = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - width - 4))}px`;
+  menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - height - 4))}px`;
+  menu.querySelector('button:not(:disabled)')?.focus();
+}
+
+$('flows').addEventListener('contextmenu', run(async (event) => {
+  const tr = event.target.closest('tr');
+  if (!tr) return;
+  event.preventDefault();
+  const { clientX, clientY } = event;
+  await select(Number(tr.dataset.id));
+  openMenu(clientX, clientY, detail);
+}));
+// Keep the native menu where people copy text or edit fields.
+document.addEventListener('contextmenu', (event) => {
+  if (!event.target.closest('input, textarea, .content, pre, dialog')) event.preventDefault();
+});
+document.addEventListener('mousedown', (event) => {
+  if (menu && !menu.contains(event.target)) closeMenu();
+}, true);
+window.addEventListener('blur', closeMenu);
+window.addEventListener('resize', closeMenu);
+$('list').addEventListener('scroll', closeMenu);
 
 /* Toolbar, keyboard, splitter */
 
@@ -486,7 +744,7 @@ async function showStatus() {
 
 $('clear').onclick = run(clear);
 $('compose').onclick = run(() => composer());
-$('rules').onclick = run(rulesView);
+$('rules').onclick = run(() => rulesView());
 $('save').onclick = run(() => invoke('save_session'));
 $('open').onclick = run(async () => {
   await invoke('open_session');
@@ -504,6 +762,15 @@ $('system').onchange = run(async () => {
 });
 
 document.onkeydown = run(async (e) => {
+  if (menu) {
+    const items = [...menu.querySelectorAll('button:not(:disabled)')];
+    const at = items.indexOf(document.activeElement);
+    if (e.key === 'Escape') closeMenu();
+    else if (e.key === 'ArrowDown') items[(at + 1) % items.length]?.focus();
+    else if (e.key === 'ArrowUp') items[(at - 1 + items.length) % items.length]?.focus();
+    else return;
+    return e.preventDefault();
+  }
   if ($('sheet').open) return;
   const command = { k: clear, n: () => composer(), s: () => $('save').click(), f: () => $('search').focus() }[e.key];
   if (e.metaKey && command) {
