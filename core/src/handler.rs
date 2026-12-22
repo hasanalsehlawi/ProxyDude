@@ -38,6 +38,8 @@ pub struct Handler {
     limit: u64,
     /// Method and URL of the request, for response rules.
     sent: (String, String),
+    /// Told the flow id once the request is recorded (the composer waits on it).
+    announce: Option<std::sync::Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<u64>>>>>,
 }
 
 fn to_pairs(headers: &HeaderMap) -> Headers {
@@ -241,7 +243,13 @@ impl Handler {
             response_breakpoint: false,
             limit: 0,
             sent: Default::default(),
+            announce: None,
         }
+    }
+
+    pub fn announcing(mut self, tx: tokio::sync::oneshot::Sender<u64>) -> Self {
+        self.announce = Some(Arc::new(std::sync::Mutex::new(Some(tx))));
+        self
     }
 
     pub fn fail(&self, error: String) -> Response<Body> {
@@ -310,6 +318,9 @@ impl Handler {
             req_headers: to_pairs(req.headers()),
             ..Flow::default()
         });
+        if let Some(tx) = self.announce.take().and_then(|a| a.lock().ok()?.take()) {
+            let _ = tx.send(self.flow);
+        }
 
         self.identify(client).await;
         if blocked {

@@ -51,8 +51,8 @@ async fn send(
     url: String,
     headers: Headers,
     body: String,
-) -> Result<(), String> {
-    core.send(&method, &url, headers, body)
+) -> Result<u64, String> {
+    core.compose(&method, &url, headers, body).await
 }
 
 // File paths only ever come from native dialogs, never from the web view.

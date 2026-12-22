@@ -385,17 +385,8 @@ impl Engine {
     }
 
     /// Composer and repeat: sends a request through the same rules as proxied traffic.
-    pub fn send(
-        &self,
-        method: &str,
-        url: &str,
-        headers: Headers,
-        body: impl Into<Body>,
-    ) -> Result<(), String> {
-        let method: Method = method
-            .to_uppercase()
-            .parse()
-            .map_err(|_| "invalid method")?;
+    fn build(method: &str, url: &str, headers: Headers, body: Body) -> Result<Request<Body>, String> {
+        let method: Method = method.to_uppercase().parse().map_err(|_| "invalid method")?;
         let uri: Uri = url.parse().map_err(|_| "invalid URL")?;
         if !matches!(uri.scheme_str(), Some("http" | "https")) {
             return Err("URL must be http(s)".into());
@@ -407,17 +398,41 @@ impl Engine {
                 builder = builder.header(name, value);
             }
         }
-        let request = builder.body(body.into()).map_err(|e| e.to_string())?;
-        let response = perform(
-            Handler::new(self.shared.clone()),
-            self.client.clone(),
-            request,
-        );
+        builder.body(body).map_err(|e| e.to_string())
+    }
+
+    pub fn send(
+        &self,
+        method: &str,
+        url: &str,
+        headers: Headers,
+        body: impl Into<Body>,
+    ) -> Result<(), String> {
+        let request = Self::build(method, url, headers, body.into())?;
+        let response = perform(Handler::new(self.shared.clone()), self.client.clone(), request);
         self.runtime.spawn(async move {
             // Draining records the body.
             let _ = response.await.into_body().collect().await;
         });
         Ok(())
+    }
+
+    /// Like `send`, and returns the recorded request's id (0 when it is not recorded).
+    pub async fn compose(
+        &self,
+        method: &str,
+        url: &str,
+        headers: Headers,
+        body: String,
+    ) -> Result<u64, String> {
+        let request = Self::build(method, url, headers, body.into())?;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let handler = Handler::new(self.shared.clone()).announcing(tx);
+        let response = perform(handler, self.client.clone(), request);
+        self.runtime.spawn(async move {
+            let _ = response.await.into_body().collect().await;
+        });
+        Ok(tokio::time::timeout(std::time::Duration::from_secs(5), rx).await.ok().and_then(Result::ok).unwrap_or(0))
     }
 
     /// Sends a recorded request again, byte for byte.

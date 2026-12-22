@@ -415,7 +415,7 @@ function inspector() {
           inspector();
         })),
       !connect && button('Edit & Repeat', () =>
-        composer({ method: f.method, url: f.url, headers: f.reqHeaders, body: f.reqBody })),
+        composer({ method: f.method, url: f.url, headers: f.reqHeaders, body: f.reqBody, response: f })),
     ),
     f.error && el('div', { className: 'error', textContent: f.error }),
     f.paused ? breakpointForm(f.id, f.paused)
@@ -485,18 +485,58 @@ function sheet(title, ...content) {
   if (!$('sheet').open) $('sheet').showModal();
 }
 
-function composer({ method = 'GET', url = '', headers = [], body = '' } = {}) {
+/** Pretty-prints a body for the editor by its content type; null when it is not recognised. */
+function formatText(text, type) {
+  if (/json/.test(type) || /^\s*[[{]/.test(text)) {
+    try {
+      return JSON.stringify(JSON.parse(text), null, 2);
+    } catch {
+      return null;
+    }
+  }
+  return /xml|html|svg/.test(type) || /^\s*<[?!a-z]/i.test(text) ? formatMarkup(text) : null;
+}
+
+function responseView(f) {
+  if (!f) return placeholder('Send the request to see the response');
+  if (f.state === 'error') return el('div', { className: 'error', textContent: f.error ?? 'Request failed' });
+  if (!f.status) return placeholder('Waiting…');
+  return el('div', {},
+    el('div', { className: 'summary' }, badge(f.status, statusColor(f.status)),
+      el('span', { className: 'dim', textContent: [duration(f.duration), size(f.size)].filter(Boolean).join(' · ') })),
+    el('details', {}, el('summary', { textContent: `Headers (${f.resHeaders.length})` }), pairs(f.resHeaders)),
+    f.resPreview ? previewView(f.resPreview) : bodyView(f.resBody, f.resHeaders));
+}
+
+function composer({ method = 'GET', url = '', headers = [], body = '', response = null } = {}) {
   const m = field('Method', method);
   const u = field('URL', url);
   const h = field('Headers', headerText(headers), 6);
-  const b = field('Body', body ?? '', 8);
-  sheet('Compose request', m.node, u.node, h.node, b.node, button('Send', async () => {
-    await invoke('send', {
-      method: m.input.value, url: u.input.value, headers: parseHeaders(h.input.value), body: b.input.value,
-    });
-    $('sheet').close();
-    await refresh();
-  }, { className: 'primary' }));
+  const b = field('Body', body ?? '', 10);
+  const out = el('div', { className: 'composer-out' }, responseView(response));
+  const format = button('Format body', () => {
+    const text = formatText(b.input.value, contentType(parseHeaders(h.input.value)));
+    if (text === null) return notify('Nothing to format');
+    b.input.value = text;
+  });
+  $('sheet').classList.add('wide');
+  sheet('Compose request', el('div', { className: 'composer' },
+    el('div', { className: 'composer-in' }, m.node, u.node, h.node, b.node,
+      el('div', { className: 'row' }, button('Send', async () => {
+        out.replaceChildren(responseView({ state: 'pending' }));
+        const id = await invoke('send', {
+          method: m.input.value, url: u.input.value, headers: parseHeaders(h.input.value), body: b.input.value,
+        });
+        await refresh();
+        if (!id) return out.replaceChildren(placeholder('Sent. This request is not recorded.'));
+        for (let i = 0; i < 100 && $('sheet').open; i++) {
+          const f = await invoke('detail', { id });
+          if (f && (f.state === 'done' || f.state === 'error')) return out.replaceChildren(responseView(f));
+          if (f?.state === 'paused') out.replaceChildren(placeholder('Paused at a breakpoint. Resume it in the list.'));
+          await new Promise((r) => setTimeout(r, 300));
+        }
+      }, { className: 'primary' }), format)),
+    el('div', { className: 'composer-res' }, el('h3', { textContent: 'Response' }), out)));
 }
 
 /* Rules: one category at a time */
@@ -734,7 +774,7 @@ function menuItems(f) {
     ['Copy Response Body', () => copy(f.resBody ?? '', 'response body'), { disabled: !f.resBody }],
     sep,
     ['Repeat', () => invoke('repeat', { id: f.id }).then(refresh)],
-    ['Edit & Repeat…', () => composer({ method: f.method, url: f.url, headers: f.reqHeaders, body: f.reqBody })],
+    ['Edit & Repeat…', () => composer({ method: f.method, url: f.url, headers: f.reqHeaders, body: f.reqBody, response: f })],
     ['Copy as Code…', () => codeView(f)],
     sep,
     ['Mock This Endpoint…', () => mockSheet(f)],
