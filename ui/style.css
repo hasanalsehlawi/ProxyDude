@@ -346,3 +346,23 @@ th.over { box-shadow: inset 2px 0 0 var(--accent); }
 th.lifted { opacity: .5; }
 .field.check { flex-direction: row; align-items: center; gap: 6px; }
 .rule .swatch { flex: none; }
+
+/* Multi-selection: an outline around the group, not a fill, so it never looks like a highlight colour. */
+tbody.multi tr.selected, tbody.multi tr.picked { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+tbody.multi tr.selected td, tbody.multi tr.picked td { color: var(--text); }
+tbody.multi tr.picked td.dim { color: var(--dim); }
+tbody.multi tr.picked .badge { background: revert-layer; color: revert-layer; }
+tbody.multi tr.picked.pk-first { box-shadow: inset 0 2px 0 var(--accent); }
+tbody.multi tr.picked.pk-last { box-shadow: inset 0 -2px 0 var(--accent); }
+tbody.multi tr.picked.pk-first.pk-last { box-shadow: inset 0 2px 0 var(--accent), inset 0 -2px 0 var(--accent); }
+tbody.multi tr[data-color].picked { background: color-mix(in srgb, var(--hl) 22%, transparent); }
+tr.pinned td:first-child::before { content: "⌖ "; color: var(--accent); }
+.menu button { display: flex; align-items: center; gap: 8px; }
+.menu button .lb { flex: 1; }
+.menu button .ic { width: 16px; text-align: center; opacity: .8; font-style: normal; }
+.menu button kbd { font: inherit; color: var(--dim); margin-left: 24px; }
+.menu button:hover:not(:disabled) kbd, .menu button:focus-visible kbd { color: #ffffffcc; }
+.menu.icons button:not(:has(.ic)) { padding-left: 34px; }
+.menu button.has-sub { padding-right: 24px; }
+.menu .dotc.red { color: #ff453a; } .menu .dotc.orange { color: #ff9f0a; } .menu .dotc.yellow { color: #ffd60a; }
+.menu .dotc.green { color: #32d74b; } .menu .dotc.blue { color: #0a84ff; } .menu .dotc.purple { color: #bf5af2; }

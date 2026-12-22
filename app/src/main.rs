@@ -97,13 +97,14 @@ async fn open_session(app: AppHandle, core: Core<'_>) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn export_flows(app: AppHandle, core: Core<'_>, ids: Vec<u64>) -> Result<(), String> {
-    let dialog = app
-        .dialog()
-        .file()
-        .add_filter("HAR", &["har"])
-        .add_filter("ProxyDude session", &["proxydude"]);
-    match dialog.set_file_name("requests.har").blocking_save_file() {
+async fn export_flows(app: AppHandle, core: Core<'_>, ids: Vec<u64>, session: Option<bool>) -> Result<(), String> {
+    let session = session.unwrap_or(false);
+    let har = ("HAR", &["har"][..]);
+    let own = ("ProxyDude session", &["proxydude"][..]);
+    let [first, second] = if session { [own, har] } else { [har, own] };
+    let dialog = app.dialog().file().add_filter(first.0, first.1).add_filter(second.0, second.1);
+    let name = if session { "requests.proxydude" } else { "requests.har" };
+    match dialog.set_file_name(name).blocking_save_file() {
         Some(path) => core.export(&path.into_path().map_err(|e| e.to_string())?, Some(&ids)),
         None => Ok(()),
     }

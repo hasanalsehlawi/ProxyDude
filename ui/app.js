@@ -268,6 +268,7 @@ const sorted = () => {
   const get = (active.find((c) => c.id === sort.key) ?? defOf('id')).sort;
   const sign = sort.dir === 'desc' ? -1 : 1;
   return visible().sort((a, b) => {
+    if (pinned.has(a.id) !== pinned.has(b.id)) return pinned.has(a.id) ? -1 : 1;
     const x = get(a);
     const y = get(b);
     return sign * (typeof x === 'string' ? x.localeCompare(y) : x - y) || a.id - b.id;
@@ -275,6 +276,7 @@ const sorted = () => {
 };
 
 let active = [];
+const pinned = new Set();
 
 /** Highlight rules: a wildcard (`*` matches anything) or regex pattern plus a colour; first match wins. */
 let highlights = stored('highlights', []);
@@ -335,7 +337,7 @@ function highlightSheet(f) {
 function row(f) {
   const tr = el(
     'tr',
-    { className: `${f.state}${f.id === selected ? ' selected' : ''}${picked.has(f.id) ? ' picked' : ''}`, title: f.url, onpointerdown: (e) => pick(e, f.id) },
+    { className: `${f.state}${f.id === selected ? ' selected' : ''}${picked.has(f.id) ? ' picked' : ''}${pinned.has(f.id) ? ' pinned' : ''}`, title: f.url, onpointerdown: (e) => pick(e, f.id) },
     ...active.map((c) => el('td', { className: [c.dim && 'dim', c.cls].filter(Boolean).join(' ') }, c.cell(f))),
   );
   tr.dataset.id = f.id;
@@ -345,7 +347,14 @@ function row(f) {
 }
 
 const paint = () => {
-  for (const tr of $('flows').children) tr.classList.toggle('picked', picked.has(Number(tr.dataset.id)));
+  const rows = [...$('flows').children];
+  const on = rows.map((tr) => picked.has(Number(tr.dataset.id)));
+  $('flows').classList.toggle('multi', picked.size > 1);
+  rows.forEach((tr, i) => {
+    tr.classList.toggle('picked', on[i]);
+    tr.classList.toggle('pk-first', on[i] && !on[i - 1]);
+    tr.classList.toggle('pk-last', on[i] && !on[i + 1]);
+  });
   $('count').textContent = picked.size > 1 ? `${picked.size} selected` : `${sorted().length} of ${flows.length} requests`;
 };
 
@@ -1169,10 +1178,10 @@ function closeMenu() {
   menu = subMenu = null;
 }
 
-function commentSheet(f) {
+function commentSheet(f, ids = [f.id]) {
   const c = field('Comment', f.comment ?? '', 4);
   sheet('Comment', c.node, button('Save', async () => {
-    await invoke('set_comment', { id: f.id, comment: c.input.value });
+    for (const id of ids) await invoke('set_comment', { id, comment: c.input.value });
     $('sheet').close();
     await refresh();
     render();
@@ -1218,29 +1227,123 @@ function remoteSheet(f) {
   sheet('Map remote', el('p', { className: 'help', textContent: `Send requests to ${u?.host ?? 'this host'} somewhere else.` }), form);
 }
 
-function multiMenu() {
-  const chosen = visible().filter((x) => picked.has(x.id));
-  const ids = chosen.map((x) => x.id);
-  const n = ids.length;
-  const reqs = chosen.filter((x) => x.method !== 'CONNECT');
+const chosen = () => sorted().filter((f) => picked.has(f.id));
+const details = (ids) => Promise.all(ids.slice(0, 300).map((id) => invoke('detail', { id })));
+const cellText = (c, f) => {
+  const v = c.cell(f);
+  return v instanceof Node ? (v.textContent || v.title || '') : String(v ?? '');
+};
+const named = (h, name) => h.filter(([k]) => k.toLowerCase() === name).map(([, v]) => v).join('\n');
+const COPY_AS = {
+  'Request Header': (d) => headerText(d.reqHeaders).trimEnd(),
+  'Request Cookie': (d) => named(d.reqHeaders, 'cookie'),
+  'Request Body': (d) => d.reqBody ?? '',
+  'Response Header': (d) => headerText(d.resHeaders).trimEnd(),
+  'Response Set-Cookie': (d) => named(d.resHeaders, 'set-cookie'),
+  'Response Body': (d) => d.resBody ?? '',
+};
+const table = (rows, markdown) => {
+  const head = active.map((c) => c.label);
+  const body = rows.map((f) => active.map((c) => cellText(c, f)));
+  if (markdown) {
+    const line = (cells) => `| ${cells.map((x) => x.replaceAll('|', '\\|').replace(/\s+/g, ' ')).join(' | ')} |`;
+    return [line(head), line(head.map(() => '---')), ...body.map(line)].join('\n');
+  }
+  const csv = (x) => (/[",\n]/.test(x) ? `"${x.replaceAll('"', '""')}"` : x);
+  return [head, ...body].map((r) => r.map(csv).join(',')).join('\n');
+};
+
+const copyUrls = () => {
+  const rows = chosen().filter((f) => f.method !== 'CONNECT');
+  if (rows.length) copy(rows.map((f) => f.url).join('\n'), rows.length > 1 ? `${rows.length} URLs` : 'URL');
+};
+const repeatChosen = async () => {
+  for (const f of chosen()) await invoke('repeat', { id: f.id });
+  await refresh();
+};
+const exportChosen = (session) => invoke('export_flows', { ids: chosen().map((f) => f.id), session });
+const commentChosen = () => {
+  const rows = chosen();
+  if (rows.length) commentSheet(rows.length === 1 ? rows[0] : { comment: '' }, rows.map((f) => f.id));
+};
+const deleteChosen = async () => {
+  const ids = chosen().map((f) => f.id);
+  if (!ids.length) return;
+  for (const id of ids) await invoke('delete_flow', { id });
+  picked = new Set();
+  selected = detail = null;
+  inspector();
+  await refresh();
+};
+
+/** Menu for one or more selected requests. `cell` is the column under the pointer. */
+function multiMenu(cell, rules) {
+  const rows = chosen();
+  const n = rows.length;
+  const reqs = rows.filter((f) => f.method !== 'CONNECT');
+  const one = n === 1;
+  const noun = one ? 'Request' : `${n} Requests`;
+  const hosts = new Set(rows.map((f) => parseUrl(f.url).hostname));
+  const ssl = rules.sslHosts.filter((h) => hosts.has(h));
+  const copyAs = (name) => [name, async () => copy((await details(rows.map((f) => f.id))).map(COPY_AS[name]).join('\n\n'), name.toLowerCase()), {}];
+  const tool = (label, action, disabled) => [label, action, { disabled }];
+  const f = rows[0];
   return [
-    [`Export ${n} Requests (HAR or session)…`, () => invoke('export_flows', { ids })],
-    [`Copy ${n} URLs`, () => copy(reqs.map((x) => x.url).join('\n'), 'URLs'), { disabled: !reqs.length }],
-    [`Add ${reqs.length} to Favorites`, () => {
-      for (const x of reqs) if (!isFav('req', reqKey(x))) favorites.push({ kind: 'req', value: reqKey(x) });
-      localStorage.setItem('favorites', JSON.stringify(favorites));
+    [one ? 'Copy URL' : `Copy ${n} URLs`, copyUrls, { icon: '⧉', shortcut: '⌘C', disabled: !reqs.length }],
+    ['Copy cURL', async () => copy(GENERATORS.cURL(await invoke('detail', { id: f.id })), 'cURL command'), { shortcut: '⇧⌘C', disabled: !one || f.method === 'CONNECT' }],
+    ['Copy Cell Value', () => copy(rows.map((r) => cellText(cell, r)).join('\n'), 'value'), { disabled: !cell }],
+    ['Copy as', null, { submenu: [
+      copyAs('Request Header'), copyAs('Request Cookie'), copyAs('Request Body'), '---',
+      copyAs('Response Header'), copyAs('Response Set-Cookie'), copyAs('Response Body'), '---',
+      ['Markdown Table', () => copy(table(rows, true), 'Markdown table'), {}],
+      ['CSV', () => copy(table(rows, false), 'CSV'), {}]] }],
+    '---',
+    [one ? 'Repeat' : `Repeat ${n} selected Requests`, repeatChosen, { icon: '↻', shortcut: '⌘↩', disabled: !reqs.length }],
+    ['Edit and Repeat…', () => composer({ method: f.method, url: f.url, headers: detail?.reqHeaders ?? [], body: detail?.reqBody, response: detail }), { shortcut: '⌥⌘↩', disabled: !one || f.method === 'CONNECT' || detail?.id !== f.id }],
+    '---',
+    [rows.every((r) => pinned.has(r.id)) ? 'Unpin' : 'Pin', () => {
+      const unpin = rows.every((r) => pinned.has(r.id));
+      for (const r of rows) unpin ? pinned.delete(r.id) : pinned.add(r.id);
       render();
-    }, { disabled: !reqs.length }],
+    }, { icon: '⌖' }],
+    [`Save ${noun}…`, () => exportChosen(true), { shortcut: '⇧⌘S' }],
     '---',
-    ['color'],
+    ['Tools', null, { icon: '⚒', submenu: [
+      tool('Mock This Endpoint…', () => mockSheet(f), !one || f.method === 'CONNECT'),
+      tool('Map Remote…', () => remoteSheet(f), !one || f.method === 'CONNECT'),
+      tool('Set Breakpoint', async () => {
+        for (const r of reqs) await addRule('breakpoints', { pattern: urlPattern(r.url), request: true, response: true });
+        notify('Breakpoints set');
+      }, !reqs.length),
+      tool('Block This URL', async () => {
+        for (const r of reqs) await addRule('block', urlPattern(r.url));
+        notify('Blocking');
+      }, !reqs.length),
+      tool('Highlight All Matching…', () => highlightSheet(f), !one || f.method === 'CONNECT'),
+      tool(n === 2 ? 'Diff the 2 Requests' : 'Diff (select 2 requests)', () => diffView(rows[0].id, rows[1].id), n !== 2)] }],
     '---',
-    [`Delete ${n} Requests`, async () => {
-      for (const id of ids) await invoke('delete_flow', { id });
-      picked = new Set();
-      selected = detail = null;
-      inspector();
-      await refresh();
-    }, { danger: true }],
+    ['Add Comment…', commentChosen, { icon: '✎', shortcut: '⌘L' }],
+    ['Highlight', null, { submenu: [
+      ...COLORS.map((c) => [c[0].toUpperCase() + c.slice(1), async () => {
+        for (const r of rows) await invoke('set_color', { id: r.id, color: c });
+        await refresh();
+      }, { dot: c }]),
+      '---',
+      ['Remove Highlight', async () => {
+        for (const r of rows) await invoke('set_color', { id: r.id, color: null });
+        await refresh();
+      }, {}]] }],
+    '---',
+    ['Export', null, { icon: '⇪', submenu: [
+      [`${noun} as HAR…`, () => exportChosen(false), {}],
+      [`${noun} as ProxyDude session…`, () => exportChosen(true), {}]] }],
+    '---',
+    ['Disable SSL Proxying', async () => {
+      await invoke('set_rules', { rules: { ...rules, sslHosts: rules.sslHosts.filter((h) => !hosts.has(h)) } });
+      notify('SSL proxying disabled');
+    }, { disabled: !ssl.length }],
+    '---',
+    ['Delete', deleteChosen, { icon: '🗑', shortcut: '⌫', danger: true }],
   ];
 }
 
@@ -1300,6 +1403,13 @@ function menuItems(f) {
   ];
 }
 
+/** Label with an optional icon on the left and shortcut hint on the right. */
+const content = (label, o) => [
+  o.icon || o.dot ? el('i', { className: `ic${o.dot ? ` dotc ${o.dot}` : ''}`, textContent: o.dot ? '●' : o.icon }) : null,
+  el('span', { className: 'lb', textContent: label }),
+  o.shortcut ? el('kbd', { textContent: o.shortcut }) : null,
+].filter(Boolean);
+
 function openMenu(x, y, f, items = menuItems(f)) {
   closeMenu();
   const entries = items.map((item) => {
@@ -1329,13 +1439,13 @@ function openMenu(x, y, f, items = menuItems(f)) {
         event.stopPropagation();
         subMenu?.remove();
         subMenu = el('div', { className: 'menu sub checks', role: 'menu' }, ...o.submenu.map((sub) =>
-          el('button', {
-            type: 'button', role: 'menuitemcheckbox', textContent: sub[0], className: sub[2]?.checked ? 'checked' : '',
+          sub === '---' ? el('div', { className: 'menu-sep', role: 'separator' }) : el('button', {
+            type: 'button', role: 'menuitemcheckbox', disabled: !!sub[2]?.disabled, className: sub[2]?.checked ? 'checked' : '',
             onclick: run(async () => {
               closeMenu();
               await sub[1]();
             }),
-          })));
+          }, ...content(sub[0], sub[2] ?? {}))));
         if (!o.submenu.length) subMenu.append(el('span', { className: 'placeholder', textContent: 'No headers yet' }));
         document.body.append(subMenu);
         const at = event.currentTarget.getBoundingClientRect();
@@ -1344,17 +1454,17 @@ function openMenu(x, y, f, items = menuItems(f)) {
         subMenu.style.left = `${Math.max(4, left)}px`;
         subMenu.style.top = `${Math.max(4, Math.min(at.top, window.innerHeight - box.height - 4))}px`;
       };
-      return el('button', { type: 'button', role: 'menuitem', textContent: label, className: 'has-sub', onclick: open, onmouseenter: open });
+      return el('button', { type: 'button', role: 'menuitem', className: 'has-sub', onclick: open, onmouseenter: open }, ...content(label, o));
     }
     return el('button', {
-      type: 'button', role: 'menuitem', textContent: label, disabled: !!o.disabled,
+      type: 'button', role: 'menuitem', disabled: !!o.disabled,
       className: [o.danger && 'danger', o.checked && 'checked'].filter(Boolean).join(' '), onclick: run(async () => {
         closeMenu();
         await action();
       }),
-    });
+    }, ...content(label, o));
   });
-  menu = el('div', { className: `menu${items.some((i) => i !== '---' && i[2]?.checked !== undefined) ? ' checks' : ''}`, role: 'menu' }, ...entries);
+  menu = el('div', { className: `menu${items.some((i) => i !== '---' && i[2]?.checked !== undefined) ? ' checks' : ''}${items.some((i) => i !== '---' && i[2]?.icon) ? ' icons' : ''}`, role: 'menu' }, ...entries);
   document.body.append(menu);
   const { width, height } = menu.getBoundingClientRect();
   menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - width - 4))}px`;
@@ -1368,11 +1478,15 @@ $('flows').addEventListener('contextmenu', run(async (event) => {
   event.preventDefault();
   const { clientX, clientY } = event;
   const id = Number(tr.dataset.id);
-  if (picked.size > 1 && picked.has(id)) return openMenu(clientX, clientY, { ids: [...picked] }, multiMenu());
-  picked = new Set([id]);
-  paint();
-  await select(id);
-  openMenu(clientX, clientY, detail);
+  const td = event.target.closest('td');
+  const cell = active[[...tr.children].indexOf(td)];
+  if (!(picked.size > 1 && picked.has(id))) {
+    picked = new Set([id]);
+    paint();
+    await select(id);
+  }
+  const rules = await invoke('get_rules');
+  openMenu(clientX, clientY, { ids: [...picked] }, multiMenu(cell, rules));
 }));
 // Keep the native menu where people copy text or edit fields.
 document.addEventListener('contextmenu', (event) => {
@@ -1438,6 +1552,21 @@ document.onkeydown = run(async (e) => {
     return e.preventDefault();
   }
   if ($('sheet').open) return;
+  const typing = e.target.closest('input, textarea, select, [contenteditable], .content, pre');
+  const key = e.key.toLowerCase();
+  if (e.metaKey && !typing && picked.size) {
+    const hit = (cond, action) => { if (!cond) return false; e.preventDefault(); action(); return true; };
+    if (hit(key === 'c' && !e.shiftKey && !window.getSelection().toString(), copyUrls)) return;
+    if (hit(key === 'c' && e.shiftKey && picked.size === 1 && detail, () => copy(GENERATORS.cURL(detail), 'cURL command'))) return;
+    if (hit(e.key === 'Enter' && !e.altKey, repeatChosen)) return;
+    if (hit(e.key === 'Enter' && e.altKey && picked.size === 1 && detail, () => composer({ method: detail.method, url: detail.url, headers: detail.reqHeaders, body: detail.reqBody, response: detail }))) return;
+    if (hit(key === 's' && e.shiftKey, () => exportChosen(true))) return;
+    if (hit(key === 'l', commentChosen)) return;
+  }
+  if ((e.key === 'Backspace' || e.key === 'Delete') && !typing && !e.metaKey && picked.size) {
+    e.preventDefault();
+    return deleteChosen();
+  }
   if (e.metaKey && e.key === 'a' && !e.target.closest('input, textarea, .content, pre')) {
     e.preventDefault();
     picked = new Set(visible().map((f) => f.id));
