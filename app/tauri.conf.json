@@ -45,6 +45,43 @@
     ],
     "macOS": {
       "minimumSystemVersion": "12.0"
-    }
+    },
+    "fileAssociations": [
+      {
+        "ext": [
+          "chlz"
+        ],
+        "name": "Charles Session",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "chlsj"
+        ],
+        "name": "Charles JSON Session",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "proxymanlogv2"
+        ],
+        "name": "Proxyman Log",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "har"
+        ],
+        "name": "HAR Archive",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "proxydude"
+        ],
+        "name": "ProxyDude Session",
+        "role": "Editor"
+      }
+    ]
   }
 }

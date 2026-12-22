@@ -40,6 +40,7 @@ The CA and its key are in `~/Library/Application Support/dev.proxydude.app`. Any
 - Body formatting (JSON, XML, HTML, forms), image preview, resizable columns, and a Devices list in the sidebar; Wi-Fi access asks at launch whether to turn on again
 - Proxyman-style column picker (right-click a header): 27 built-in columns plus any request or response header, comments, edit markers, GraphQL operation name
 - Themes in Settings: System, Light, Dark, Dracula, Nord, One Dark, Monokai, GitHub, Solarized, plus an accent colour
+- Open Charles (.chlz, .chlsj) and Proxyman (.proxymanlogv2) sessions via Open, drag-and-drop or double-click
 - View-as selector for bodies (Auto, JSON, XML, HTML, Form, Text, Hex)
 - Sortable columns; bodies up to 16 MB are captured and large JSON/XML open as a paged tree
 - Interactive JSON and XML tree (collapse, expand all, search, copy value or path) with a Pretty toggle

@@ -2,6 +2,7 @@ mod ca;
 pub mod flow;
 mod handler;
 mod har;
+mod importers;
 mod net;
 mod process;
 mod proto;
@@ -571,11 +572,15 @@ impl Engine {
 
     pub fn import(&self, path: &Path) -> Result<(), String> {
         let bytes = fs::read(path).map_err(|e| e.to_string())?;
-        let mut value: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-        let flows = if value["proxydude"] == 1 {
-            serde_json::from_value(value["flows"].take()).map_err(|e| e.to_string())?
-        } else {
-            har::import(&value)?
+        let flows = match serde_json::from_slice::<Value>(&bytes) {
+            Ok(mut value) if value.is_object() => {
+                if value["proxydude"] == 1 {
+                    serde_json::from_value(value["flows"].take()).map_err(|e| e.to_string())?
+                } else {
+                    har::import(&value)?
+                }
+            }
+            _ => importers::parse(&bytes)?,
         };
         for mut flow in flows {
             if matches!(flow.state, State::Paused | State::Pending) {

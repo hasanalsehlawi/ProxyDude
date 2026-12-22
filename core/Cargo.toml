@@ -19,6 +19,7 @@ brotli = "8"
 flate2 = "1"
 zstd = "0.13"
 qrcode = { version = "0.15", default-features = false, features = ["svg"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 rcgen = "0.14"

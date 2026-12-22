@@ -89,7 +89,7 @@ async fn open_session(app: AppHandle, core: Core<'_>) -> Result<(), String> {
     let dialog = app
         .dialog()
         .file()
-        .add_filter("Session or HAR", &["proxydude", "har"]);
+        .add_filter("Sessions and logs", &["proxydude", "har", "chlz", "chlsj", "proxymanlogv2"]);
     match dialog.blocking_pick_file() {
         Some(path) => core.import(&path.into_path().map_err(|e| e.to_string())?),
         None => Ok(()),
@@ -175,6 +175,21 @@ async fn trust_ca(core: Core<'_>) -> Result<(), String> {
     core.trust_ca()
 }
 
+/// Opens files handed over by the OS: a drop on the window or a double-click in Finder.
+fn open_paths(app: &AppHandle, paths: Vec<std::path::PathBuf>) {
+    let Some(core) = app.try_state::<Arc<Engine>>() else { return };
+    let core = core.inner().clone();
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        for path in paths {
+            if let Err(e) = core.import(&path) {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                app.dialog().message(format!("Could not open {name}: {e}")).kind(MessageDialogKind::Error).show(|_| {});
+            }
+        }
+    });
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -223,10 +238,18 @@ fn main() {
             }
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                open_paths(window.app_handle(), paths.clone());
+            }
+        })
         .build(tauri::generate_context!())
         .expect("failed to start ProxyDude");
 
     app.run(|app, event| {
+        if let RunEvent::Opened { urls } = &event {
+            open_paths(app, urls.iter().filter_map(|u| u.to_file_path().ok()).collect());
+        }
         // Never leave the Mac pointing at a proxy that is no longer running.
         if let RunEvent::Exit = event
             && let Some(core) = app.try_state::<Arc<Engine>>()
