@@ -361,7 +361,10 @@ async fn traffic_rules_and_extra_listeners() {
     engine.set_color(id, Some("red".into())).unwrap();
     assert!(engine.set_color(id, Some("pink".into())).is_err());
     assert_eq!(engine.list("/script")[0]["color"], "red");
-    assert_eq!(engine.body(id, true).unwrap(), b"GET /script -scripted");
+    assert_eq!(
+        engine.body(id, true).unwrap(),
+        b"HTTP/1.1 GET /script -scripted"
+    );
     let har = dir.join("one.har");
     engine.export(&har, Some(&[id])).unwrap();
     assert_eq!(
