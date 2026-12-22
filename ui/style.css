@@ -411,3 +411,9 @@ th.ghost .grip { display: none; }
 .filters .search { flex: none; }
 .chip.saved { color: var(--accent); }
 .chip.reset { margin-left: auto; text-decoration: underline; }
+
+.filterbtn { flex: none; flex-direction: row; min-width: 0; gap: 5px; padding: 3px 10px; font-size: 12px; border-radius: 7px; position: relative; }
+.filterbtn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.filterbtn.active { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.filterbtn b { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 10px; line-height: 16px; text-align: center; }
+.filterbtn b[hidden] { display: none; }

@@ -221,12 +221,14 @@ fn build_menu(app: &tauri::App) -> tauri::Result<()> {
     let tools = SubmenuBuilder::new(app, "Tools").item(&connect).item(&rules).build()?;
     let file = SubmenuBuilder::new(app, "File").item(&open).item(&save).separator().close_window().build()?;
     let edit = SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().build()?;
+    let filters = MenuItemBuilder::with_id("filters", "Show Filters").accelerator("CmdOrCtrl+Alt+F").build(app)?;
+    let view = SubmenuBuilder::new(app, "View").item(&filters).build()?;
     let window = SubmenuBuilder::new(app, "Window").minimize().maximize().build()?;
-    app.set_menu(MenuBuilder::new(app).items(&[&about, &file, &edit, &tools, &window]).build()?)?;
+    app.set_menu(MenuBuilder::new(app).items(&[&about, &file, &edit, &view, &tools, &window]).build()?)?;
     app.on_menu_event(|app, event| {
         let app = app.clone();
         let id = event.id().as_ref().to_string();
-        if matches!(id.as_str(), "rules" | "connect" | "settings") {
+        if matches!(id.as_str(), "rules" | "connect" | "settings" | "filters") {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.eval(format!("window.__menu('{id}')"));
             }

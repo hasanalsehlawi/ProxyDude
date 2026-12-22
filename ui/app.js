@@ -135,6 +135,8 @@ function resetFilters() {
 function renderBar() {
   const bar = $('fbar');
   bar.hidden = !adv.open;
+  $('filters').setAttribute('aria-pressed', String(adv.open));
+  $('filters').classList.toggle('active', adv.open);
   if (!adv.open) return;
   const changed = () => {
     adv.name = null;
@@ -574,6 +576,9 @@ function render() {
   picked = new Set([...picked].filter((id) => alive.has(id)));
   paint();
   renderSidebar();
+  const count = advActive().length;
+  $('fcount').hidden = !count;
+  $('fcount').textContent = count;
   $('chips').replaceChildren(
     ...Object.keys(CHIPS).map((name) =>
       button(name, () => {
@@ -1744,8 +1749,10 @@ $('address').onclick = run((e) => {
   document.body.append(menu);
   e?.stopPropagation?.();
 });
+$('filters').onclick = () => toggleBar();
 $('settings').onclick = run(() => settings());
 window.__menu = run((id) => {
+  if (id === 'filters') return toggleBar();
   if ($('sheet').open) $('sheet').close();
   return { rules: () => rulesView(), connect: () => wizard(), settings: () => settings() }[id]?.();
 });
