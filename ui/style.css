@@ -316,3 +316,9 @@ html[data-font="ide"], html[data-font="ide"] * { font-family: var(--mono) !impor
 .caret { position: absolute; left: 2px; top: 6px; width: 0; height: 0; border-left: 5px solid var(--dim); border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform .1s; }
 .tnode.open > .thead .caret { transform: rotate(90deg); }
 mark { background: color-mix(in srgb, var(--orange) 45%, transparent); color: inherit; border-radius: 2px; }
+
+th { cursor: pointer; }
+th.sorted { color: var(--text); }
+th.sorted::after { content: "▲"; margin-left: 5px; font-size: 8px; color: var(--accent); }
+th.sorted[data-dir="desc"]::after { content: "▼"; }
+.more { margin: 4px 0 4px 14px; font-size: 11px; }

@@ -38,6 +38,7 @@ The CA and its key are in `~/Library/Application Support/dev.proxydude.app`. Any
 - Mock responses (fixed status, headers, body) and a Rules screen with one category at a time
 - Connect a device wizard (iPhone/iPad, iOS Simulator, Android, This Mac) with step status, and a Settings screen for the secondary options
 - Body formatting (JSON, XML, HTML, forms), image preview, resizable columns, and a Devices list in the sidebar; Wi-Fi access asks at launch whether to turn on again
+- Sortable columns; bodies up to 16 MB are captured and large JSON/XML open as a paged tree
 - Interactive JSON and XML tree (collapse, expand all, search, copy value or path) with a Pretty toggle
 - Collapsible, searchable sidebar; each device or app expands to the domains it connects to
 - Status bar indicators (system proxy on/overridden, Map Local, Map Remote, breakpoints, caching with a disable-cache switch), Favorites (requests and domains), IDE monospace font with a System option in Settings

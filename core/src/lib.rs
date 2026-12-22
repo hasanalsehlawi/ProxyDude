@@ -272,6 +272,7 @@ impl Engine {
         let proto = |body: &[u8], headers: &Headers| {
             proto::decode(body, flow::header(headers, "content-type")?)
         };
+        value["resTruncated"] = json!(f.res_body.len() >= flow::BODY_LIMIT && f.size > f.res_body.len());
         value["reqPreview"] = json!(preview(&f.req_body, &f.req_headers));
         value["resPreview"] = json!(preview(&f.res_body, &f.res_headers));
         value["reqProto"] = json!(proto(&f.req_body, &f.req_headers));

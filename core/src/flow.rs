@@ -5,7 +5,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub const BODY_LIMIT: usize = 2 * 1024 * 1024;
+pub const BODY_LIMIT: usize = 16 * 1024 * 1024;
 pub type Headers = Vec<(String, String)>;
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]

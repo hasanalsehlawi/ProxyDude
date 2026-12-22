@@ -223,8 +223,24 @@ $('sidefilter').oninput = () => {
   renderSidebar();
 };
 
+const SORTS = [
+  ['id', (f) => f.id], ['method', (f) => f.method], ['status', (f) => f.status ?? 0],
+  ['host', (f) => parseUrl(f.url).host], ['path', (f) => parseUrl(f.url).pathname], ['type', (f) => f.type ?? ''],
+  ['size', (f) => f.size ?? 0], ['duration', (f) => f.duration ?? 0], ['time', (f) => f.time],
+];
+let sort = stored('sort', { key: 'id', dir: 'asc' });
+const sorted = () => {
+  const get = SORTS.find(([k]) => k === sort.key)?.[1] ?? SORTS[0][1];
+  const sign = sort.dir === 'desc' ? -1 : 1;
+  return visible().sort((a, b) => {
+    const x = get(a);
+    const y = get(b);
+    return sign * (typeof x === 'string' ? x.localeCompare(y) : x - y) || a.id - b.id;
+  });
+};
+
 function render() {
-  const rows = visible();
+  const rows = sorted();
   $('flows').replaceChildren(...rows.map(row));
   $('empty').style.display = rows.length ? 'none' : 'flex';
   $('count').textContent = `${rows.length} of ${flows.length} requests`;
@@ -377,6 +393,9 @@ const contentType = (headers) => (headers.find(([k]) => k.toLowerCase() === 'con
 /* Interactive trees. Everything is built from text nodes. */
 
 const NODE_LIMIT = 5000;
+const FORMAT_LIMIT = 12_000_000;
+const HIGHLIGHT_LIMIT = 300_000;
+const PAGE = 200;
 const countNodes = (v) => (v && typeof v === 'object' ? 1 + Object.values(v).reduce((n, c) => n + countNodes(c), 0) : 1);
 
 /** Text with every occurrence of the search term wrapped in <mark>. */
@@ -417,8 +436,13 @@ function branch(head, build, open) {
 
 function jsonTree(root, q, mode) {
   const all = mode === 'all' && countNodes(root) <= NODE_LIMIT;
+  const memo = new WeakMap();
+  const sub = (v) => {
+    if (!memo.has(v)) memo.set(v, Object.entries(v).some(([k, c]) => holds(c, k)));
+    return memo.get(v);
+  };
   const holds = (v, key) => (key !== null && String(key).toLowerCase().includes(q))
-    || (v && typeof v === 'object' ? Object.entries(v).some(([k, c]) => holds(c, k)) : String(v).toLowerCase().includes(q));
+    || (v && typeof v === 'object' ? sub(v) : String(v).toLowerCase().includes(q));
   const menuFor = (e, value, key, path) => {
     e.preventDefault();
     e.stopPropagation();
@@ -444,7 +468,16 @@ function jsonTree(root, q, mode) {
     const head = el('div', {}, ...label, el('span', { className: 'dim', textContent: summary }));
     head.oncontextmenu = (e) => menuFor(e, value, key, path);
     const child = ([k, v]) => node(k, v, kind === 'array' ? `${path}[${k}]` : /^[A-Za-z_]\w*$/.test(k) ? `${path}.${k}` : `${path}["${k}"]`, depth + 1);
-    return branch(head, () => entries.map(child), q ? true : all || (mode !== 'none' && depth < 2) || depth < 1);
+    const page = (from) => {
+      const rows = entries.slice(from, from + PAGE).map(child);
+      if (from + PAGE < entries.length) {
+        const more = el('button', { type: 'button', className: 'more', textContent: `Show ${Math.min(PAGE, entries.length - from - PAGE)} more of ${entries.length - from - PAGE}` });
+        more.onclick = () => more.replaceWith(...page(from + PAGE).filter(Boolean));
+        rows.push(more);
+      }
+      return rows;
+    };
+    return branch(head, () => page(0), q ? true : all || (mode !== 'none' && depth < 2) || depth < 1);
   };
   return node(null, root, '$', 0) ?? placeholder('No matches');
 }
@@ -483,25 +516,25 @@ function xmlTree(doc, q, mode) {
   return node(doc.documentElement, `/${doc.documentElement.tagName}`, 0) ?? placeholder('No matches');
 }
 
-function bodyView(body, headers = []) {
+function bodyView(body, headers = [], truncated = false) {
   if (body === null) return placeholder('Binary body');
   if (!body) return placeholder('No body');
   const type = contentType(headers);
   let label = 'Text';
   let data = null; // parsed JSON, or an XML document
   let pretty = null;
-  if (body.length < 300_000) {
+  if (body.length < FORMAT_LIMIT && !truncated) {
     if (/json/.test(type) || /^\s*[[{]/.test(body)) {
       try {
         data = JSON.parse(body);
-        pretty = highlight(JSON.stringify(data, null, 2));
+        pretty = () => { const text = JSON.stringify(data, null, 2); return text.length < HIGHLIGHT_LIMIT ? highlight(text) : el('pre', { textContent: text }); };
         label = 'JSON';
       } catch {
         data = null;
       }
     }
     if (!data && (/xml|html|svg/.test(type) || /^\s*<[?!a-z]/i.test(body))) {
-      pretty = el('pre', { textContent: formatMarkup(body) });
+      pretty = () => el('pre', { textContent: formatMarkup(body) });
       label = /html/.test(type) ? 'HTML' : 'XML';
       if (label === 'XML') {
         const doc = new DOMParser().parseFromString(body, 'application/xml');
@@ -509,17 +542,17 @@ function bodyView(body, headers = []) {
       }
     }
     if (!pretty && /x-www-form-urlencoded/.test(type)) {
-      pretty = pairs([...new URLSearchParams(body)]);
+      pretty = () => pairs([...new URLSearchParams(body)]);
       label = 'Form';
     }
   }
-  pretty ??= el('pre', { textContent: body });
+  pretty ??= () => el('pre', { textContent: body });
   const box = el('div', { className: 'bodybox' });
   const state = { tree: localStorage.getItem('bodyMode') !== 'pretty', mode: '', q: '' };
   const draw = () => {
     box.replaceChildren(data && state.tree
       ? el('div', { className: 'tree' }, data.nodeType ? xmlTree(data, state.q, state.mode) : jsonTree(data, state.q, state.mode))
-      : pretty);
+      : pretty());
   };
   const bar = el('div', { className: 'bodybar' }, el('small', { textContent: label }));
   if (data) {
@@ -543,7 +576,12 @@ function bodyView(body, headers = []) {
   }
   bar.append(button('Copy', async () => { await navigator.clipboard.writeText(body); notify('Body copied'); }));
   draw();
-  return el('div', {}, bar, box);
+  const notice = truncated
+    ? el('div', { className: 'error', textContent: 'This body was larger than the 16 MB capture limit and was cut, so it is shown as plain text.' })
+    : body.length >= FORMAT_LIMIT
+      ? el('div', { className: 'error', textContent: 'This body is too large to format (over 12 MB), so it is shown as plain text.' })
+      : null;
+  return el('div', {}, bar, notice, box);
 }
 
 const previewView = (src) => el('div', { className: 'previewbox' }, el('img', { className: 'preview', src, alt: 'Preview' }));
@@ -604,7 +642,7 @@ function inspector() {
           el('span', { className: m.fromClient ? 'blue' : 'green', textContent: m.fromClient ? '↑' : '↓' }),
           el('span', { textContent: m.text })))),
     }),
-    Body: () => (f.status ? bodyView(f.resBody, f.resHeaders) : placeholder(f.state === 'error' ? 'No response' : 'Waiting…')),
+    Body: () => (f.status ? bodyView(f.resBody, f.resHeaders, f.resTruncated) : placeholder(f.state === 'error' ? 'No response' : 'Waiting…')),
     ...(f.resPreview && { Preview: () => previewView(f.resPreview) }),
     ...(f.resProto && { Protobuf: () => el('pre', { textContent: f.resProto }) }),
     Headers: () => pairs(f.resHeaders),
@@ -717,7 +755,7 @@ function responseView(f) {
     el('div', { className: 'summary' }, badge(f.status, statusColor(f.status)),
       el('span', { className: 'dim', textContent: [duration(f.duration), size(f.size)].filter(Boolean).join(' · ') })),
     el('details', {}, el('summary', { textContent: `Headers (${f.resHeaders.length})` }), pairs(f.resHeaders)),
-    f.resPreview ? previewView(f.resPreview) : bodyView(f.resBody, f.resHeaders));
+    f.resPreview ? previewView(f.resPreview) : bodyView(f.resBody, f.resHeaders, f.resTruncated));
 }
 
 function composer({ method = 'GET', url = '', headers = [], body = '', response = null } = {}) {
@@ -1134,7 +1172,7 @@ document.onkeydown = run(async (e) => {
   const step = { ArrowUp: -1, ArrowDown: 1 }[e.key];
   if (!step || e.target.closest('input, textarea')) return;
   e.preventDefault();
-  const rows = visible();
+  const rows = sorted();
   const next = rows[rows.findIndex((f) => f.id === selected) + step] ?? (selected === null && rows[0]);
   if (!next) return;
   await select(next.id);
@@ -1306,6 +1344,13 @@ let widths = (() => {
   return [...COLUMNS];
 })();
 
+function markSort() {
+  document.querySelectorAll('#list th').forEach((th, i) => {
+    th.classList.toggle('sorted', SORTS[i][0] === sort.key);
+    th.dataset.dir = SORTS[i][0] === sort.key ? sort.dir : '';
+  });
+}
+
 function applyColumns() {
   const table = document.querySelector('#list table');
   table.style.width = `${widths.reduce((a, b) => a + b, 0)}px`;
@@ -1337,7 +1382,16 @@ function applyColumns() {
       applyColumns();
     };
     th.append(grip);
+    grip.onclick = (e) => e.stopPropagation();
+    th.onclick = () => {
+      const key = SORTS[i][0];
+      sort = key === sort.key ? { key, dir: sort.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: key === 'time' || key === 'id' ? 'desc' : 'asc' };
+      localStorage.setItem('sort', JSON.stringify(sort));
+      markSort();
+      render();
+    };
   });
+  markSort();
   applyColumns();
 })();
 
