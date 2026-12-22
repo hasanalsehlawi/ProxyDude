@@ -61,7 +61,7 @@ const CHIPS = {
 /* List and sidebar */
 
 const inSource = (f) =>
-  source === 'all' || source === `host:${parseUrl(f.url).hostname}` || source === `app:${f.app}`;
+  source === 'all' || source === `host:${parseUrl(f.url).hostname}` || source === `app:${f.app}` || source === `device:${f.app}`;
 const visible = () => flows.filter((f) => inSource(f) && CHIPS[chip](f));
 
 function row(f) {
@@ -87,8 +87,10 @@ function row(f) {
   return tr;
 }
 
+const isDevice = (name) => /^[\d.]+$|:/.test(name ?? '');
+
 function renderSidebar() {
-  const groups = { host: new Map(), app: new Map() };
+  const groups = { host: new Map(), app: new Map(), device: new Map() };
   const count = (map, key, tunnel) => {
     const entry = map.get(key) ?? { count: 0, tunnel: true };
     entry.count++;
@@ -97,7 +99,7 @@ function renderSidebar() {
   };
   for (const f of flows) {
     count(groups.host, parseUrl(f.url).hostname, f.method === 'CONNECT');
-    if (f.app) count(groups.app, f.app, false);
+    if (f.app) count(isDevice(f.app) ? groups.device : groups.app, f.app, false);
   }
   const item = (key, label, total, tunnel) => {
     const node = button('', () => {
@@ -113,7 +115,7 @@ function renderSidebar() {
       ? [el('h3', { textContent: title }), ...[...groups[kind]].sort(([a], [b]) => a.localeCompare(b))
           .map(([name, e]) => item(`${kind}:${name}`, name, e.count, e.tunnel))]
       : [];
-  $('sidebar').replaceChildren(item('all', 'All traffic', flows.length), ...section('Apps', 'app'), ...section('Domains', 'host'));
+  $('sidebar').replaceChildren(item('all', 'All traffic', flows.length), ...section('Devices', 'device'), ...section('Apps', 'app'), ...section('Domains', 'host'));
 }
 
 function render() {
@@ -234,18 +236,69 @@ function highlight(json) {
   return pre;
 }
 
-function bodyView(body) {
+/** Indents XML, HTML or SVG. Text only; nothing is parsed or executed. */
+function formatMarkup(text) {
+  const tokens = text.replace(/>\s+</g, '><').match(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<[^>]+>|[^<]+/g) ?? [];
+  const empty = /^<(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr|[?!])/i;
+  let depth = 0;
+  const lines = [];
+  let inline = false; // the last line is an opening tag followed by its text
+  for (const token of tokens) {
+    const t = token.trim();
+    if (!t) continue;
+    const text = !t.startsWith('<');
+    if (t.startsWith('</')) {
+      depth = Math.max(0, depth - 1);
+      if (inline) {
+        lines[lines.length - 1] += t;
+        inline = false;
+        continue;
+      }
+    }
+    if (text && lines.length && /^<[^!?/]/.test(lines.at(-1).trim()) && !lines.at(-1).endsWith('/>') && !empty.test(lines.at(-1).trim()) && !inline) {
+      lines[lines.length - 1] += t;
+      inline = true;
+      continue;
+    }
+    inline = false;
+    lines.push('  '.repeat(depth) + t);
+    if (/^<[^!?/]/.test(t) && !t.endsWith('/>') && !empty.test(t)) depth++;
+  }
+  return lines.join('\n');
+}
+
+const contentType = (headers) => (headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '').toLowerCase();
+
+function bodyView(body, headers = []) {
   if (body === null) return placeholder('Binary body');
   if (!body) return placeholder('No body');
-  if (body.length < 200_000 && /^\s*[[{]/.test(body)) {
-    try {
-      return highlight(JSON.stringify(JSON.parse(body), null, 2));
-    } catch {
-      // Not JSON after all.
+  const type = contentType(headers);
+  let label = 'Text';
+  let view = null;
+  if (body.length < 300_000) {
+    if (/json/.test(type) || /^\s*[[{]/.test(body)) {
+      try {
+        view = highlight(JSON.stringify(JSON.parse(body), null, 2));
+        label = 'JSON';
+      } catch {
+        // Not JSON after all.
+      }
+    }
+    if (!view && (/xml|html|svg/.test(type) || /^\s*<[?!a-z]/i.test(body))) {
+      view = el('pre', { textContent: formatMarkup(body) });
+      label = /html/.test(type) ? 'HTML' : 'XML';
+    }
+    if (!view && /x-www-form-urlencoded/.test(type)) {
+      view = pairs([...new URLSearchParams(body)]);
+      label = 'Form';
     }
   }
-  return el('pre', { textContent: body });
+  view ??= el('pre', { textContent: body });
+  return el('div', {}, el('div', { className: 'bodybar' }, el('small', { textContent: label }),
+    button('Copy', async () => { await navigator.clipboard.writeText(body); notify('Body copied'); })), view);
 }
+
+const previewView = (src) => el('div', { className: 'previewbox' }, el('img', { className: 'preview', src, alt: 'Preview' }));
 
 const cookies = (headers, name, split) =>
   headers.filter(([k]) => k.toLowerCase() === name).flatMap(([, v]) => (split ? v.split(/;\s*/) : [v])).map((c) => {
@@ -286,7 +339,8 @@ function inspector() {
     Headers: () => pairs(f.reqHeaders),
     Query: () => pairs([...url.searchParams]),
     Cookies: () => pairs(cookies(f.reqHeaders, 'cookie', true)),
-    Body: () => bodyView(f.reqBody),
+    Body: () => bodyView(f.reqBody, f.reqHeaders),
+    ...(f.reqPreview && { Preview: () => previewView(f.reqPreview) }),
     ...(graphql && {
       GraphQL: () => el('div', {},
         el('pre', { textContent: `${graphql.operationName ?? ''}\n${graphql.query}` }),
@@ -302,7 +356,8 @@ function inspector() {
           el('span', { className: m.fromClient ? 'blue' : 'green', textContent: m.fromClient ? '↑' : '↓' }),
           el('span', { textContent: m.text })))),
     }),
-    Body: () => (f.status ? bodyView(f.resBody) : placeholder(f.state === 'error' ? 'No response' : 'Waiting…')),
+    Body: () => (f.status ? bodyView(f.resBody, f.resHeaders) : placeholder(f.state === 'error' ? 'No response' : 'Waiting…')),
+    ...(f.resPreview && { Preview: () => previewView(f.resPreview) }),
     ...(f.resProto && { Protobuf: () => el('pre', { textContent: f.resProto }) }),
     Headers: () => pairs(f.resHeaders),
     Cookies: () => pairs(cookies(f.resHeaders, 'set-cookie', false)),
@@ -741,10 +796,11 @@ let lanAddress = '';
 let wizardTimer = null;
 
 async function showStatus() {
-  const { port, systemProxy, lan } = await invoke('status');
+  const { port, systemProxy, lan, lanRemembered } = await invoke('status');
   lanAddress = lan ? `${lan}:${port}` : '';
   $('address').textContent = lan ? lanAddress : `127.0.0.1:${port}`;
   $('system').checked = systemProxy;
+  return { lan, lanRemembered };
 }
 
 $('clear').onclick = run(clear);
@@ -805,7 +861,22 @@ $('splitter').onpointerdown = (down) => {
 
 render();
 inspector();
-run(showStatus)();
+run(async () => {
+  const { lan, lanRemembered } = await showStatus();
+  if (!lanRemembered || lan) return;
+  sheet('Turn Wi-Fi access back on?',
+    el('p', { className: 'help', textContent: 'Wi-Fi access was on last time. Keep it on so your phone can connect, or leave it off. Anyone on the network could use ProxyDude while it is on.' }),
+    el('div', { className: 'row' },
+      button('Turn on', async () => {
+        await invoke('set_lan', { on: true });
+        await showStatus();
+        $('sheet').close();
+      }, { className: 'primary' }),
+      button('Keep off', async () => {
+        await invoke('set_lan', { on: false });
+        $('sheet').close();
+      })));
+})();
 const tick = run(refresh);
 (async function poll() {
   await tick();
@@ -842,7 +913,7 @@ async function wizard(which = platform) {
   clearInterval(wizardTimer);
   const { port, systemProxy, lan } = await invoke('status');
   await refresh();
-  const peers = [...new Set(flows.map((f) => f.app).filter((a) => /^[\d.]+$|:/.test(a ?? '')))];
+  const peers = [...new Set(flows.map((f) => f.app).filter(isDevice))];
   const seen = (names, hint) => step(4, names.length > 0, 'Check the connection',
     names.length ? `Receiving traffic from ${names.join(', ')}.` : hint);
   let qr = null;
@@ -922,3 +993,51 @@ async function settings() {
     el('h3', { textContent: 'About' }),
     row('Proxy address', `Listening on 127.0.0.1:${port}.`, null)));
 }
+
+/* Resizable columns */
+
+const COLUMNS = [48, 84, 74, 200, 380, 90, 72, 88, 76];
+let widths = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem('columns'));
+    if (Array.isArray(saved) && saved.length === COLUMNS.length && saved.every((n) => Number.isFinite(n))) return saved;
+  } catch {
+    // Use the defaults.
+  }
+  return [...COLUMNS];
+})();
+
+function applyColumns() {
+  const table = document.querySelector('#list table');
+  table.style.width = `${widths.reduce((a, b) => a + b, 0)}px`;
+  table.querySelectorAll('col').forEach((col, i) => (col.style.width = `${widths[i]}px`));
+}
+
+(() => {
+  const table = document.querySelector('#list table');
+  table.prepend(el('colgroup', {}, ...widths.map(() => el('col'))));
+  table.querySelectorAll('th').forEach((th, i) => {
+    const grip = el('span', { className: 'grip', title: 'Drag to resize, double-click to reset' });
+    grip.onpointerdown = (e) => {
+      e.preventDefault();
+      grip.setPointerCapture(e.pointerId);
+      const start = e.clientX;
+      const base = widths[i];
+      grip.onpointermove = (m) => {
+        widths[i] = Math.max(40, base + m.clientX - start);
+        applyColumns();
+      };
+      grip.onpointerup = () => {
+        grip.onpointermove = grip.onpointerup = null;
+        localStorage.setItem('columns', JSON.stringify(widths));
+      };
+    };
+    grip.ondblclick = () => {
+      widths[i] = COLUMNS[i];
+      localStorage.setItem('columns', JSON.stringify(widths));
+      applyColumns();
+    };
+    th.append(grip);
+  });
+  applyColumns();
+})();

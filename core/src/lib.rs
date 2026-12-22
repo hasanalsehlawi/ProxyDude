@@ -114,6 +114,21 @@ fn serve_proxy(
     Ok(())
 }
 
+/// An image body as a data URL, for display. Other types have no preview.
+fn preview(body: &[u8], headers: &Headers) -> Option<String> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let mime = flow::header(headers, "content-type")?.split(';').next()?.trim().to_ascii_lowercase();
+    const IMAGES: [&str; 9] = [
+        "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/x-icon",
+        "image/vnd.microsoft.icon", "image/svg+xml", "image/avif",
+    ];
+    if !IMAGES.contains(&mime.as_str()) {
+        return None;
+    }
+    let bytes = flow::decode_bytes(body, headers).filter(|b| !b.is_empty())?;
+    Some(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+}
+
 fn summary(f: &Flow) -> Value {
     json!({ "id": f.id, "time": f.time, "method": f.method, "url": f.url, "status": f.status,
             "size": f.size, "duration": f.duration, "state": f.state, "messages": f.messages.len(), "app": f.app, "color": f.color,
@@ -181,6 +196,11 @@ impl Engine {
         Ok(engine)
     }
 
+    /// Whether Wi-Fi access was on when the app last ran, to ask before turning it on again.
+    pub fn lan_remembered(&self) -> bool {
+        self.dir.join("lan").exists()
+    }
+
     /// The Mac's LAN address while other devices may connect.
     pub fn lan(&self) -> Option<IpAddr> {
         *self.shared.lan_ip.read().unwrap_or_else(|e| e.into_inner())
@@ -190,7 +210,9 @@ impl Engine {
     /// Only the proxy port opens; reverse proxy and SOCKS ports stay on loopback.
     pub async fn set_lan(&self, on: bool) -> Result<(), String> {
         let mut lan = self.lan.lock().unwrap_or_else(|e| e.into_inner());
+        let marker = self.dir.join("lan");
         if !on {
+            let _ = fs::remove_file(&marker);
             lan.take();
             *self.shared.lan_ip.write().unwrap_or_else(|e| e.into_inner()) = None;
             return Ok(());
@@ -215,6 +237,7 @@ impl Engine {
             let _ = stopped.await;
         })
         .map_err(|e| e.to_string())?;
+        let _ = fs::write(&marker, b"");
         *lan = Some(stop);
         *self.shared.lan_ip.write().unwrap_or_else(|e| e.into_inner()) = Some(ip);
         Ok(())
@@ -249,6 +272,8 @@ impl Engine {
         let proto = |body: &[u8], headers: &Headers| {
             proto::decode(body, flow::header(headers, "content-type")?)
         };
+        value["reqPreview"] = json!(preview(&f.req_body, &f.req_headers));
+        value["resPreview"] = json!(preview(&f.res_body, &f.res_headers));
         value["reqProto"] = json!(proto(&f.req_body, &f.req_headers));
         value["resProto"] = json!(proto(&f.res_body, &f.res_headers));
         Some(value)

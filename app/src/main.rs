@@ -134,7 +134,7 @@ async fn trust_simulator(core: Core<'_>) -> Result<(), String> {
 
 #[tauri::command]
 fn status(core: Core) -> Value {
-    json!({ "port": core.port(), "systemProxy": core.system_proxy(), "lan": core.lan().map(|ip| ip.to_string()) })
+    json!({ "port": core.port(), "systemProxy": core.system_proxy(), "lan": core.lan().map(|ip| ip.to_string()), "lanRemembered": core.lan_remembered() })
 }
 
 #[tauri::command]
