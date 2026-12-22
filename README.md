@@ -36,6 +36,7 @@ The CA and its key are in `~/Library/Application Support/dev.proxydude.app`. Any
 - Request and response breakpoints, map local, map remote, block list, allow list
 - Right-click any request: mock this endpoint, map remote, breakpoint, block, highlight colour, repeat, copy as code, export selection as HAR, save response body, delete
 - Mock responses (fixed status, headers, body) and a Rules screen with one category at a time
+- Connect a device wizard (iPhone/iPad, iOS Simulator, Android, This Mac) with step status, and a Settings screen for the secondary options
 - Wi-Fi access switch (off by default, resets on quit): lets a phone use the proxy; devices get a setup page at the proxy address with the CA, are named by IP, and cannot reach loopback services through it
 - Composer, repeat, diff, copy as cURL, fetch or Python
 - JavaScript scripting, network conditions, DNS overrides

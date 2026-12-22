@@ -10,16 +10,17 @@
   <header data-tauri-drag-region>
     <div class="brand" data-tauri-drag-region><svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8B6CFF"/><stop offset="1" stop-color="#1E3A8A"/></linearGradient></defs><rect width="24" height="24" rx="6" fill="url(#lg)" stroke="none"/><g fill="none" stroke="#fff" stroke-width="1.6"><circle cx="12" cy="12" r="4.2"/><path d="M5.5 9.5h1.5M5.5 12h1.5M5.5 14.5h1.5" opacity=".6"/><path d="M17.5 12h1.5m-.9-1.2.9 1.2-.9 1.2" stroke="#5EEAD4"/></g><circle cx="12" cy="12" r="1.2" fill="#fff" stroke="none"/></svg><i id="dot" title="Proxy is running"></i><strong data-tauri-drag-region>ProxyDude</strong><code id="address"></code></div>
     <div class="tools">
-      <button id="clear" class="tool" title="Clear (⌘K)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg><span>Clear</span></button>
-      <button id="compose" class="tool" title="Compose a request (⌘N)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L20 8l-4-4L4 16zM14 6l4 4"/></svg><span>Compose</span></button>
-      <button id="rules" class="tool" title="SSL proxying, mapping and breakpoints"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h10M18 18h2M16 4v4M8 10v4M16 16v4"/></svg><span>Rules</span></button>
-      <button id="open" class="tool" title="Open a session or HAR"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg><span>Open</span></button>
-      <button id="save" class="tool" title="Save session or HAR (⌘S)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6"/></svg><span>Save</span></button>
-      <button id="trust" class="tool" title="Trust the ProxyDude root certificate"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.500 8-8 9-4.500-1-8-4-8-9V6zM8.500 12l2.500 2.500 4.500-5"/></svg><span>Trust CA</span></button>
-      <button id="simulator" class="tool" title="Trust the root certificate in the booted iOS Simulator"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v18H7zM11 18h2"/></svg><span>Simulator</span></button>
+      <button id="connect" class="tool primary-tool" title="Connect a device" aria-label="Connect a device"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v18H8zM11 18h2M4 9c2-2 4-2 6 0"/></svg><span>Connect</span></button>
+      <i class="sep"></i>
+      <button id="clear" class="tool" title="Clear (⌘K)" aria-label="Clear (⌘K)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg><span>Clear</span></button>
+      <button id="compose" class="tool" title="Compose a request (⌘N)" aria-label="Compose a request (⌘N)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L20 8l-4-4L4 16zM14 6l4 4"/></svg><span>Compose</span></button>
+      <button id="rules" class="tool" title="Mock, map, breakpoints, block and more" aria-label="Mock, map, breakpoints, block and more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h10M18 18h2M16 4v4M8 10v4M16 16v4"/></svg><span>Rules</span></button>
+      <i class="sep"></i>
+      <button id="open" class="tool" title="Open a session or HAR" aria-label="Open a session or HAR"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg><span>Open</span></button>
+      <button id="save" class="tool" title="Save session or HAR (⌘S)" aria-label="Save session or HAR (⌘S)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6"/></svg><span>Save</span></button>
     </div>
-    <label class="switch" title="Let phones and other devices on your network use ProxyDude">Wi-Fi access <input id="lan" type="checkbox" role="switch"></label>
     <label class="switch" title="Route this Mac's traffic through ProxyDude">System proxy <input id="system" type="checkbox" role="switch"></label>
+      <button id="settings" class="tool icon" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.500a3.500 3.500 0 100 7 3.500 3.500 0 000-7zM19 12l2-1-1.500-3-2.200.6-1.300-1.300.6-2.200-3-1.500-1 2h-2l-1-2-3 1.500.6 2.200L6.800 8.600 4.500 8 3 11l2 1v2l-2 1 1.500 3 2.200-.6 1.300 1.300-.6 2.200 3 1.500 1-2h2l1 2 3-1.500-.6-2.200 1.300-1.300 2.200.6L21 15l-2-1z"/></svg></button>
   </header>
   <div id="app">
     <nav id="sidebar" aria-label="Sources"></nav>

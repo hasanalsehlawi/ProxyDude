@@ -738,24 +738,13 @@ async function clear() {
 
 let lanAddress = '';
 
-function deviceSetup() {
-  const [host, port] = lanAddress.split(':');
-  sheet('Set up a device',
-    el('p', { className: 'help', textContent: 'On the phone, join the same Wi-Fi network, then:' }),
-    el('ol', {},
-      el('li', { textContent: `Set the Wi-Fi proxy to Manual: server ${host}, port ${port}.` }),
-      el('li', { textContent: `Open http://${lanAddress}/ in the phone's browser and install the certificate.` }),
-      el('li', { textContent: 'iOS: Settings > General > About > Certificate Trust Settings, turn ProxyDude on. Android: Settings > Security > Install a certificate > CA certificate.' }),
-      el('li', { textContent: 'Android apps that only trust system certificates will not be decrypted.' })));
-}
+let wizardTimer = null;
 
 async function showStatus() {
   const { port, systemProxy, lan } = await invoke('status');
   lanAddress = lan ? `${lan}:${port}` : '';
   $('address').textContent = lan ? lanAddress : `127.0.0.1:${port}`;
-  $('address').title = lan ? 'Device setup' : '';
   $('system').checked = systemProxy;
-  $('lan').checked = !!lan;
 }
 
 $('clear').onclick = run(clear);
@@ -766,24 +755,10 @@ $('open').onclick = run(async () => {
   await invoke('open_session');
   await refresh();
 });
-$('trust').onclick = run(() => invoke('trust_ca'));
-$('simulator').onclick = run(() => invoke('trust_simulator'));
+$('address').onclick = run(() => wizard());
+$('connect').onclick = run(() => wizard());
+$('settings').onclick = run(() => settings());
 $('search').oninput = run(refresh);
-$('address').onclick = () => lanAddress && deviceSetup();
-$('lan').onchange = run(async () => {
-  if (!$('lan').checked) {
-    await invoke('set_lan', { on: false });
-    return showStatus();
-  }
-  $('lan').checked = false;
-  sheet('Allow other devices?',
-    el('p', { className: 'help', textContent: 'Anyone on your Wi-Fi network will be able to send traffic through ProxyDude and see it here. Devices cannot reach services on this Mac through it. Only turn this on on a network you trust. It switches off when you quit.' }),
-    button('Allow Wi-Fi access', run(async () => {
-      await invoke('set_lan', { on: true });
-      await showStatus();
-      deviceSetup();
-    }), { className: 'primary' }));
-});
 $('system').onchange = run(async () => {
   try {
     await invoke('set_system_proxy', { on: $('system').checked });
@@ -836,3 +811,106 @@ const tick = run(refresh);
   await tick();
   setTimeout(poll, 1000);
 })();
+
+/* Connect a device */
+
+const PLATFORMS = [['ios', 'iPhone / iPad'], ['simulator', 'iOS Simulator'], ['android', 'Android'], ['mac', 'This Mac']];
+let platform = 'ios';
+
+const step = (n, done, title, text, action) =>
+  el('li', { className: `step${done ? ' done' : ''}` }, el('span', { className: 'n', textContent: done ? '✓' : n }),
+    el('b', { textContent: title }), action ? el('span', { className: 'act' }, action) : null,
+    el('p', {}, ...[].concat(text)));
+const code = (text) => el('code', { textContent: text });
+
+function toggleLan(on) {
+  const apply = async () => {
+    await invoke('set_lan', { on });
+    await showStatus();
+  };
+  if (!on) return apply();
+  sheet('Allow other devices?',
+    el('p', { className: 'help', textContent: 'Anyone on your Wi-Fi network will be able to send traffic through ProxyDude and see it here. Devices cannot reach services on this Mac through it. Only turn this on on a network you trust. It switches off when you quit.' }),
+    button('Allow Wi-Fi access', async () => {
+      await apply();
+      wizard();
+    }, { className: 'primary' }));
+}
+
+async function wizard(which = platform) {
+  platform = which;
+  clearInterval(wizardTimer);
+  const { port, systemProxy, lan } = await invoke('status');
+  await refresh();
+  const peers = [...new Set(flows.map((f) => f.app).filter((a) => /^[\d.]+$|:/.test(a ?? '')))];
+  const seen = (names, hint) => step(4, names.length > 0, 'Check the connection',
+    names.length ? `Receiving traffic from ${names.join(', ')}.` : hint);
+  const sim = flows.some((f) => /simulator|mobilesafari/i.test(f.app ?? ''));
+  const wifi = step(1, !!lan, 'Allow Wi-Fi access',
+    lan ? ['Listening on ', code(`${lan}:${port}`), '. Phone and Mac must be on the same network.'] : 'Lets devices on your network connect. Off by default; you confirm first.',
+    lan ? null : button('Enable', () => toggleLan(true), { className: 'primary' }));
+  const steps = {
+    ios: [wifi,
+      step(2, false, 'Set the proxy on the iPhone', lan
+        ? ['Settings > Wi-Fi > (i) next to your network > Configure Proxy > Manual. Server ', code(lan), ', port ', code(port), '.'] : 'Needs the address from step 1.'),
+      step(3, false, 'Install and trust the certificate', lan
+        ? ['In Safari open ', code(`http://${lan}:${port}/`), ', tap Download, then Settings > Profile Downloaded > Install. Finally Settings > General > About > Certificate Trust Settings > turn ProxyDude on.'] : 'Needs the address from step 1.'),
+      seen(peers, 'Open any app or website on the iPhone; it appears here.')],
+    android: [wifi,
+      step(2, false, 'Set the proxy on the phone', lan
+        ? ['Settings > Wi-Fi > your network > Advanced > Proxy > Manual. Host ', code(lan), ', port ', code(port), '.'] : 'Needs the address from step 1.'),
+      step(3, false, 'Install the certificate', lan
+        ? ['In the browser open ', code(`http://${lan}:${port}/`), ' and download it, then Settings > Security > Encryption and credentials > Install a certificate > CA certificate. Apps that only trust system certificates will not be decrypted.'] : 'Needs the address from step 1.'),
+      seen(peers, 'Open any website on the phone; it appears here.')],
+    simulator: [
+      step(1, false, 'Install the certificate in the Simulator', 'Boot a simulator first. This trusts the ProxyDude certificate in it.',
+        button('Install', async () => { await invoke('trust_simulator'); notify('Certificate installed in the Simulator'); }, { className: 'primary' })),
+      step(2, systemProxy, 'Turn on System proxy', 'The Simulator uses this Mac\'s proxy settings.',
+        systemProxy ? null : button('Turn on', async () => { await invoke('set_system_proxy', { on: true }); await showStatus(); wizard(); }, { className: 'primary' })),
+      step(3, sim, 'Check the connection', sim ? 'Receiving traffic from the Simulator.' : 'Open Safari in the Simulator; requests appear here.')],
+    mac: [
+      step(1, false, 'Trust the certificate on this Mac', 'Adds the ProxyDude certificate to your login keychain so HTTPS can be decrypted. macOS asks for your password.',
+        button('Trust', async () => { await invoke('trust_ca'); notify('Certificate trusted'); }, { className: 'primary' })),
+      step(2, systemProxy, 'Turn on System proxy', 'Routes this Mac\'s traffic through ProxyDude.',
+        systemProxy ? null : button('Turn on', async () => { await invoke('set_system_proxy', { on: true }); await showStatus(); wizard(); }, { className: 'primary' })),
+      step(3, flows.length > 0, 'Check the connection', flows.length ? 'Traffic is being captured.' : 'Open a website; requests appear here.')],
+  }[which];
+  $('sheet').classList.remove('wide');
+  sheet('Connect a device',
+    el('div', { className: 'platforms' }, ...PLATFORMS.map(([id, label]) =>
+      button(label, () => wizard(id), { className: id === which ? 'active' : '' }))),
+    el('ol', { className: 'steps' }, ...steps));
+  wizardTimer = setInterval(() => {
+    if (!$('sheet').open || !$('sheet').querySelector('.steps')) return clearInterval(wizardTimer);
+    wizard(platform);
+  }, 3000);
+}
+$('sheet').addEventListener('close', () => clearInterval(wizardTimer));
+
+/* Settings */
+
+async function settings() {
+  const { port, systemProxy, lan } = await invoke('status');
+  const row = (title, text, control) =>
+    el('div', { className: 'setting' }, el('div', {}, el('b', { textContent: title }), el('p', { textContent: text })), control);
+  const switchFor = (checked, onchange) => {
+    const input = el('input', { type: 'checkbox', checked });
+    input.setAttribute('role', 'switch');
+    input.onchange = run(async () => { await onchange(input.checked); });
+    return el('label', { className: 'switch' }, input);
+  };
+  sheet('Settings', el('div', { className: 'settings' },
+    el('h3', { textContent: 'Capture' }),
+    row('System proxy', 'Route this Mac\'s traffic through ProxyDude.', switchFor(systemProxy, async (on) => {
+      await invoke('set_system_proxy', { on });
+      await showStatus();
+    })),
+    row('Wi-Fi access', lan ? `Devices can connect to ${lan}:${port}.` : 'Let phones and other devices on your network connect. Off by default.',
+      switchFor(!!lan, async (on) => { await toggleLan(on); if (!on) settings(); })),
+    el('h3', { textContent: 'Certificate' }),
+    row('Trust on this Mac', 'Add the ProxyDude certificate to your login keychain.', button('Trust', async () => { await invoke('trust_ca'); notify('Certificate trusted'); })),
+    row('Trust in iOS Simulator', 'Install it in the booted simulator.', button('Install', async () => { await invoke('trust_simulator'); notify('Certificate installed in the Simulator'); })),
+    row('Other devices', 'Step-by-step setup for iPhone, Android, Simulator and Mac.', button('Connect a device…', () => wizard())),
+    el('h3', { textContent: 'About' }),
+    row('Proxy address', `Listening on 127.0.0.1:${port}.`, null)));
+}
