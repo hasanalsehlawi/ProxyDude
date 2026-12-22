@@ -290,6 +290,14 @@ impl Handler {
             req.headers_mut().remove(name);
         }
         let rules = self.shared.rules();
+        if rules.no_cache {
+            let headers = req.headers_mut();
+            for name in ["if-none-match", "if-modified-since"] {
+                headers.remove(name);
+            }
+            headers.insert("cache-control", HeaderValue::from_static("no-cache"));
+            headers.insert("pragma", HeaderValue::from_static("no-cache"));
+        }
         let url = uri.to_string();
         let blocked = any(&rules.block, &url);
         if !blocked && !rules.allow.is_empty() && !any(&rules.allow, &url) {
@@ -620,6 +628,12 @@ impl Handler {
         let (mut parts, mut body) = res.into_parts();
 
         let rules = self.shared.rules();
+        if rules.no_cache {
+            for name in ["etag", "last-modified", "expires"] {
+                parts.headers.remove(name);
+            }
+            parts.headers.insert("cache-control", HeaderValue::from_static("no-store"));
+        }
         let (method, url) = self.sent.clone();
         if rules.scripts.iter().any(|s| matches(&s.pattern, &url)) {
             let original = match read_all(body).await {

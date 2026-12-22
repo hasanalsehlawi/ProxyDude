@@ -514,6 +514,15 @@ impl Engine {
         result.map_err(|e| e.to_string())
     }
 
+    /// "off", "on", or "overridden" when something changed the settings we made.
+    pub fn system_proxy_state(&self) -> &'static str {
+        match self.system_proxy() {
+            false => "off",
+            true if sysproxy::active(self.port()) => "on",
+            true => "overridden",
+        }
+    }
+
     pub fn system_proxy(&self) -> bool {
         self.dir.join("sysproxy.json").exists()
     }

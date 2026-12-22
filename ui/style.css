@@ -12,11 +12,12 @@
   --red: light-dark(#d70015, #ff453a);
   --purple: light-dark(#8944ab, #bf5af2);
   --teal: light-dark(#00718f, #64d2ff);
-  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --ui: -apple-system, system-ui, sans-serif;
 }
 * { box-sizing: border-box; }
 html, body { background: transparent; }
-body { margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; color: var(--text); font: 13px -apple-system, system-ui, sans-serif; user-select: none; cursor: default; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; color: var(--text); font: 13px var(--ui); user-select: none; cursor: default; }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); box-shadow: 0 1px 1px #0000000d; }
 button:active { background: var(--panel); }
@@ -265,3 +266,14 @@ th { position: sticky; }
 .previewbox { display: grid; place-items: center; padding: 12px; border-radius: 8px; background: repeating-conic-gradient(#8882 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
 .preview { max-width: 100%; max-height: 50vh; object-fit: contain; }
 .row { display: flex; gap: 8px; }
+
+html[data-font="ide"] { --ui: var(--mono); }
+html[data-font="ide"] body { font-size: 12px; letter-spacing: -.1px; }
+html[data-font="ide"] .tool, html[data-font="ide"] th { font-family: var(--ui); }
+#indicators { display: flex; gap: 6px; flex: none; }
+.ind { padding: 1px 8px; border: 0; border-radius: 9px; box-shadow: none; font-size: 10px; background: var(--hover); color: var(--dim); }
+.ind.green { background: color-mix(in srgb, var(--green) 18%, transparent); color: var(--green); }
+.ind.orange { background: color-mix(in srgb, var(--orange) 20%, transparent); color: var(--orange); }
+.ind.blue { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+.ind.purple { background: color-mix(in srgb, var(--purple) 18%, transparent); color: var(--purple); }
+footer { align-items: center; }

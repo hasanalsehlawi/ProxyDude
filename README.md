@@ -38,6 +38,7 @@ The CA and its key are in `~/Library/Application Support/dev.proxydude.app`. Any
 - Mock responses (fixed status, headers, body) and a Rules screen with one category at a time
 - Connect a device wizard (iPhone/iPad, iOS Simulator, Android, This Mac) with step status, and a Settings screen for the secondary options
 - Body formatting (JSON, XML, HTML, forms), image preview, resizable columns, and a Devices list in the sidebar; Wi-Fi access asks at launch whether to turn on again
+- Status bar indicators (system proxy on/overridden, Map Local, Map Remote, breakpoints, caching with a disable-cache switch), Favorites (requests and domains), IDE monospace font with a System option in Settings
 - Wi-Fi access switch (off by default, resets on quit): lets a phone use the proxy; devices get a setup page at the proxy address with the CA, are named by IP, and cannot reach loopback services through it
 - Composer, repeat, diff, copy as cURL, fetch or Python
 - JavaScript scripting, network conditions, DNS overrides

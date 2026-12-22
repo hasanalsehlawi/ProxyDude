@@ -81,3 +81,20 @@ pub fn disable(backup: &Path) -> io::Result<()> {
     }
     fs::remove_file(backup)
 }
+
+/// Whether every enabled network service still points at this proxy.
+pub fn active(port: u16) -> bool {
+    let Ok(services) = networksetup(&["-listallnetworkservices"]) else {
+        return false;
+    };
+    let port = port.to_string();
+    services.lines().skip(1).filter(|s| !s.starts_with('*')).all(|service| {
+        ["webproxy", "securewebproxy"].iter().all(|kind| {
+            networksetup(&[&format!("-get{kind}"), service]).is_ok_and(|current| {
+                field(&current, "Enabled") == "Yes"
+                    && field(&current, "Server") == "127.0.0.1"
+                    && field(&current, "Port") == port
+            })
+        })
+    })
+}

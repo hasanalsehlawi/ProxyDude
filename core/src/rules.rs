@@ -21,6 +21,8 @@ pub struct Rules {
     pub upstream: String,
     /// Port of the local SOCKS5 server; 0 is off.
     pub socks_port: u16,
+    /// Stop clients and servers from using cached responses.
+    pub no_cache: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

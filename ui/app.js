@@ -60,8 +60,13 @@ const CHIPS = {
 
 /* List and sidebar */
 
+const favMatch = (f) => {
+  const [, kind, ...rest] = source.split(':');
+  return favKey(f, kind) === rest.join(':');
+};
+
 const inSource = (f) =>
-  source === 'all' || source === `host:${parseUrl(f.url).hostname}` || source === `app:${f.app}` || source === `device:${f.app}`;
+  source === 'all' || source === `host:${parseUrl(f.url).hostname}` || source === `app:${f.app}` || source === `device:${f.app}` || (source.startsWith('fav:') && favMatch(f));
 const visible = () => flows.filter((f) => inSource(f) && CHIPS[chip](f));
 
 function row(f) {
@@ -85,6 +90,25 @@ function row(f) {
   tr.dataset.id = f.id;
   if (f.color) tr.dataset.color = f.color;
   return tr;
+}
+
+const favorites = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem('favorites'));
+    return Array.isArray(saved) ? saved.filter((x) => x && ['host', 'req'].includes(x.kind) && typeof x.value === 'string') : [];
+  } catch {
+    return [];
+  }
+})();
+const reqKey = (f) => { const u = parseUrl(f.url); return `${f.method} ${u.origin ?? ''}${u.pathname}`; };
+const favKey = (f, kind) => (kind === 'host' ? parseUrl(f.url).hostname : reqKey(f));
+const isFav = (kind, value) => favorites.some((x) => x.kind === kind && x.value === value);
+function toggleFav(kind, value) {
+  const at = favorites.findIndex((x) => x.kind === kind && x.value === value);
+  if (at >= 0) favorites.splice(at, 1);
+  else favorites.push({ kind, value });
+  localStorage.setItem('favorites', JSON.stringify(favorites));
+  render();
 }
 
 const isDevice = (name) => /^[\d.]+$|:/.test(name ?? '');
@@ -115,7 +139,19 @@ function renderSidebar() {
       ? [el('h3', { textContent: title }), ...[...groups[kind]].sort(([a], [b]) => a.localeCompare(b))
           .map(([name, e]) => item(`${kind}:${name}`, name, e.count, e.tunnel))]
       : [];
-  $('sidebar').replaceChildren(item('all', 'All traffic', flows.length), ...section('Devices', 'device'), ...section('Apps', 'app'), ...section('Domains', 'host'));
+  const favItems = favorites.length
+    ? [el('h3', { textContent: 'Favorites' }), ...favorites.map(({ kind, value }) => {
+        const total = flows.filter((f) => favKey(f, kind) === value).length;
+        const node = item(`fav:${kind}:${value}`, `★ ${value}`, total, false);
+        node.oncontextmenu = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openMenu(e.clientX, e.clientY, {}, [['Remove from Favorites', () => toggleFav(kind, value)]]);
+        };
+        return node;
+      })]
+    : [];
+  $('sidebar').replaceChildren(item('all', 'All traffic', flows.length), ...favItems, ...section('Devices', 'device'), ...section('Apps', 'app'), ...section('Domains', 'host'));
 }
 
 function render() {
@@ -683,11 +719,15 @@ function menuItems(f) {
       ['Enable SSL Proxying', () => enableSsl(url.hostname).then(() => notify(`SSL proxying on for ${url.hostname}`))],
       ['Block This Host', () => addRule('block', `https://${url.hostname}/*`).then(() => notify(`Blocking ${url.hostname}`))],
       ['Copy Host', () => copy(url.hostname, 'host')],
+      [isFav('host', url.hostname) ? 'Remove Domain from Favorites' : 'Favorite This Domain', () => toggleFav('host', url.hostname)],
       sep,
       ['Delete', () => invoke('delete_flow', { id: f.id }).then(refresh), { danger: true }],
     ];
   }
   return [
+    [isFav('req', reqKey(f)) ? 'Remove Request from Favorites' : 'Add Request to Favorites', () => toggleFav('req', reqKey(f))],
+    [isFav('host', url.hostname) ? 'Remove Domain from Favorites' : 'Favorite This Domain', () => toggleFav('host', url.hostname)],
+    sep,
     ['Copy URL', () => copy(f.url, 'URL')],
     ['Copy as cURL', () => copy(GENERATORS.cURL(f), 'cURL command')],
     ['Copy Request Body', () => copy(f.reqBody ?? '', 'request body'), { disabled: !f.reqBody }],
@@ -722,9 +762,9 @@ function menuItems(f) {
   ];
 }
 
-function openMenu(x, y, f) {
+function openMenu(x, y, f, items = menuItems(f)) {
   closeMenu();
-  const entries = menuItems(f).map((item) => {
+  const entries = items.map((item) => {
     if (item === '---') return el('div', { className: 'menu-sep', role: 'separator' });
     if (item[0] === 'color') {
       const swatches = COLORS.map((c) => el('button', {
@@ -986,6 +1026,13 @@ async function settings() {
     })),
     row('Wi-Fi access', lan ? `Devices can connect to ${lan}:${port}.` : 'Let phones and other devices on your network connect. Off by default.',
       switchFor(!!lan, async (on) => { await toggleLan(on); if (!on) settings(); })),
+    el('h3', { textContent: 'Appearance' }),
+    row('Font', 'IDE uses a monospace code font; System uses the macOS interface font.', (() => {
+      const select = el('select', {}, el('option', { value: 'ide', textContent: 'IDE (monospace)' }), el('option', { value: 'system', textContent: 'System' }));
+      select.value = localStorage.getItem('font') === 'system' ? 'system' : 'ide';
+      select.onchange = () => { localStorage.setItem('font', select.value); applyFont(); };
+      return select;
+    })()),
     el('h3', { textContent: 'Certificate' }),
     row('Trust on this Mac', 'Add the ProxyDude certificate to your login keychain.', button('Trust', async () => { await invoke('trust_ca'); notify('Certificate trusted'); })),
     row('Trust in iOS Simulator', 'Install it in the booted simulator.', button('Install', async () => { await invoke('trust_simulator'); notify('Certificate installed in the Simulator'); })),
@@ -1041,3 +1088,39 @@ function applyColumns() {
   });
   applyColumns();
 })();
+
+/* Status indicators */
+
+async function indicators() {
+  const [rules, state] = await Promise.all([invoke('get_rules'), invoke('system_proxy_state')]);
+  const chip = (text, tone, title, onclick) =>
+    el('button', { type: 'button', className: `ind ${tone}`, textContent: text, title, onclick: run(onclick) });
+  const local = rules.mapLocal.length + rules.mocks.length;
+  const sys = { on: ['System proxy on', 'green', 'ProxyDude is the system proxy'],
+    overridden: ['System proxy overridden', 'orange', 'Another app or setting changed the system proxy. Click to set it again.'],
+    off: ['System proxy off', 'off', 'Click to open Settings'] }[state] ?? ['System proxy off', 'off', ''];
+  $('indicators').replaceChildren(
+    chip(...sys, async () => {
+      if (state === 'overridden') {
+        await invoke('set_system_proxy', { on: true });
+        await showStatus();
+        return indicators();
+      }
+      return settings();
+    }),
+    chip(`Map Local ${local || 'off'}`, local ? 'blue' : 'off', 'Mock and Map Local rules', () => rulesView(local && !rules.mapLocal.length ? 'mocks' : 'mapLocal')),
+    chip(`Map Remote ${rules.mapRemote.length || 'off'}`, rules.mapRemote.length ? 'blue' : 'off', 'Map Remote rules', () => rulesView('mapRemote')),
+    chip(`Breakpoints ${rules.breakpoints.length || 'off'}`, rules.breakpoints.length ? 'purple' : 'off', 'Breakpoint rules', () => rulesView('breakpoints')),
+    chip(rules.noCache ? 'Caching disabled' : 'Caching on', rules.noCache ? 'orange' : 'off',
+      'Click to turn cache bypass on or off', async () => {
+        await invoke('set_rules', { rules: { ...rules, noCache: !rules.noCache } });
+        return indicators();
+      }));
+}
+run(indicators)();
+setInterval(run(indicators), 4000);
+
+/* Font */
+
+const applyFont = () => { document.documentElement.dataset.font = localStorage.getItem('font') === 'system' ? 'system' : 'ide'; };
+applyFont();

@@ -153,6 +153,12 @@ fn setup_qr(core: Core) -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn system_proxy_state(core: Core<'_>) -> Result<&'static str, String> {
+    let engine = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || engine.system_proxy_state()).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn trust_ca(core: Core<'_>) -> Result<(), String> {
     core.trust_ca()
 }
@@ -172,6 +178,7 @@ fn main() {
             open_session,
             status,
             set_lan,
+            system_proxy_state,
             setup_qr,
             set_system_proxy,
             trust_ca,
