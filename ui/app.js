@@ -1546,11 +1546,13 @@ async function showStatus() {
 
 $('clear').onclick = run(clear);
 $('compose').onclick = run(() => composer());
-$('rules').onclick = run(() => rulesView());
 $('save').onclick = run(() => invoke('save_session'));
 $('address').onclick = run(() => wizard());
-$('connect').onclick = run(() => wizard());
 $('settings').onclick = run(() => settings());
+window.__TAURI__.event?.listen('menu', run(({ payload }) => {
+  if ($('sheet').open && payload !== 'settings') $('sheet').close();
+  return { rules: () => rulesView(), connect: () => wizard() }[payload]?.();
+}));
 $('search').oninput = run(refresh);
 
 document.onkeydown = run(async (e) => {

@@ -7,6 +7,7 @@ use proxydude_core::{
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
+use tauri::Emitter;
 use tauri::{AppHandle, Manager, RunEvent, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
@@ -212,16 +213,23 @@ fn open_paths(app: &AppHandle, paths: Vec<std::path::PathBuf>) {
 
 fn build_menu(app: &tauri::App) -> tauri::Result<()> {
     use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
-    let open = MenuItemBuilder::with_id("open", "Open…").accelerator("CmdOrCtrl+O").build(app)?;
+    let open = MenuItemBuilder::with_id("open", "Open Logs…").accelerator("CmdOrCtrl+O").build(app)?;
     let save = MenuItemBuilder::with_id("save", "Save Session…").accelerator("CmdOrCtrl+S").build(app)?;
     let about = SubmenuBuilder::new(app, "ProxyDude").about(None).separator().hide().hide_others().show_all().separator().quit().build()?;
+    let rules = MenuItemBuilder::with_id("rules", "Rules…").accelerator("CmdOrCtrl+R").build(app)?;
+    let connect = MenuItemBuilder::with_id("connect", "Connect a Device…").accelerator("CmdOrCtrl+D").build(app)?;
+    let tools = SubmenuBuilder::new(app, "Tools").item(&connect).item(&rules).build()?;
     let file = SubmenuBuilder::new(app, "File").item(&open).item(&save).separator().close_window().build()?;
     let edit = SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().build()?;
     let window = SubmenuBuilder::new(app, "Window").minimize().maximize().build()?;
-    app.set_menu(MenuBuilder::new(app).items(&[&about, &file, &edit, &window]).build()?)?;
+    app.set_menu(MenuBuilder::new(app).items(&[&about, &file, &edit, &tools, &window]).build()?)?;
     app.on_menu_event(|app, event| {
         let app = app.clone();
         let id = event.id().as_ref().to_string();
+        if matches!(id.as_str(), "rules" | "connect") {
+            let _ = app.emit("menu", id);
+            return;
+        }
         tauri::async_runtime::spawn(async move {
             let Some(core) = app.try_state::<Arc<Engine>>() else { return };
             let result = match id.as_str() {
