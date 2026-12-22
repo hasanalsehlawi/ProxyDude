@@ -11,7 +11,7 @@
     <strong class="name" data-tauri-drag-region>ProxyDude</strong>
     <div class="bar" data-tauri-drag-region>
       <button id="compose" class="tool icon" title="Compose a request (⌘N)" aria-label="Compose a request (⌘N)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L20 8l-4-4L4 16zM14 6l4 4"/></svg></button>
-      <button id="address" class="pill" title="Proxy address. Click to connect a device"><i id="dot"></i><code></code></button>
+      <button id="address" class="pill" title="Proxy status. Click for address, port and device setup" aria-haspopup="dialog"><i id="dot"></i><span class="pname">ProxyDude</span><span class="psep">·</span><span class="plisten">Listening on</span><code></code></button>
       <button id="clear" class="tool icon" title="Clear (⌘K)" aria-label="Clear (⌘K)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
     </div>
     <div class="tools">
@@ -25,6 +25,7 @@
         <div id="chips" role="tablist"></div>
         <label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg><input id="search" type="search" placeholder="Filter URL, headers, body (⌘F)" aria-label="Filter"></label>
       </div>
+      <div id="fbar" hidden></div>
       <section id="list">
         <table>
           <thead><tr id="head"></tr></thead>

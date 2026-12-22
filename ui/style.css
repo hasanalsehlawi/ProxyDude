@@ -388,3 +388,26 @@ th.lifted { opacity: .25; }
 th.ghost { position: fixed; z-index: 30; margin: 0; display: flex; align-items: center; pointer-events: none; background: var(--panel); border-radius: 6px; box-shadow: 0 8px 24px #0006, 0 0 0 1px var(--accent); will-change: transform; }
 th.ghost .grip { display: none; }
 .drop-line { position: fixed; left: 0; top: 0; width: 2px; z-index: 29; background: var(--accent); pointer-events: none; will-change: transform; }
+
+.pill { gap: 7px; }
+.pill .pname { font-weight: 600; font-size: 12px; }
+.pill .psep { color: var(--dim); }
+.pill .plisten { color: var(--dim); font-size: 12px; }
+.popover { width: 280px; padding: 14px; }
+.pline { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: 12px; }
+.pline span { color: var(--dim); }
+.pbtns { display: flex; gap: 8px; margin-top: 12px; justify-content: flex-end; }
+#fbar { padding: 8px 12px 6px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 70%, transparent); }
+#fbar[hidden] { display: none; }
+.frow { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.frow select { width: 130px; flex: none; }
+.frow input[type=text] { flex: 1; min-width: 0; }
+.frow input.bad { outline: 1px solid var(--red); }
+.fbtn { width: 24px; height: 24px; padding: 0; border-radius: 6px; line-height: 1; }
+.ffoot { display: flex; align-items: center; gap: 10px; }
+.ffoot .fhint { flex: 1; color: var(--dim); font-size: 11px; }
+#chips { display: flex; flex-wrap: nowrap; gap: 2px; min-width: 0; flex: 1; overflow-x: auto; scrollbar-width: none; }
+#chips .chip { flex: none; }
+.filters .search { flex: none; }
+.chip.saved { color: var(--accent); }
+.chip.reset { margin-left: auto; text-decoration: underline; }

@@ -60,7 +60,149 @@ const CHIPS = {
   CSS: (f) => kind(f.type) === 'css',
   Image: (f) => kind(f.type) === 'image',
   Errors: (f) => f.state === 'error' || f.status >= 400,
+  '1xx': (f) => f.status >= 100 && f.status < 200,
+  '2xx': (f) => f.status >= 200 && f.status < 300,
+  '3xx': (f) => f.status >= 300 && f.status < 400,
+  '4xx': (f) => f.status >= 400 && f.status < 500,
+  '5xx': (f) => f.status >= 500 && f.status < 600,
+  'No Images': (f) => kind(f.type) !== 'image',
+  'Only API Calls': (f) => f.method !== 'CONNECT' && (/json|xml|graphql/.test(f.type ?? '') || /\/api\//i.test(parseUrl(f.url).pathname)),
 };
+
+/* Advanced filters: rows of field + operator + value, combined with AND / OR, savable as named presets */
+
+const FIELDS = {
+  URL: (f) => f.url,
+  Host: (f) => parseUrl(f.url).hostname,
+  Path: (f) => parseUrl(f.url).pathname,
+  Query: (f) => parseUrl(f.url).search.replace(/^\?/, ''),
+  Method: (f) => f.method ?? '',
+  Status: (f) => String(f.status ?? ''),
+  Type: (f) => f.type ?? '',
+  Client: (f) => f.app ?? '',
+  Comment: (f) => f.comment ?? '',
+};
+const regexes = new Map();
+const regexOf = (text) => {
+  if (!regexes.has(text)) {
+    try { regexes.set(text, new RegExp(text, 'i')); } catch { regexes.set(text, null); }
+  }
+  return regexes.get(text);
+};
+const lower = (text) => text.toLowerCase();
+const OPS = {
+  Contains: (v, q) => lower(v).includes(lower(q)),
+  'Not contains': (v, q) => !lower(v).includes(lower(q)),
+  Equals: (v, q) => lower(v) === lower(q),
+  'Starts with': (v, q) => lower(v).startsWith(lower(q)),
+  'Ends with': (v, q) => lower(v).endsWith(lower(q)),
+  'Matches Regex': (v, q) => regexOf(q)?.test(v) ?? true,
+  'Not Match Regex': (v, q) => !(regexOf(q)?.test(v) ?? false),
+};
+function readJson(key, fallback) {
+  try {
+    const value = JSON.parse(localStorage.getItem(key));
+    return value && typeof value === 'object' ? value : fallback;
+  } catch {
+    return fallback;
+  }
+}
+const blankRow = () => ({ on: true, field: 'URL', op: 'Contains', value: '' });
+const loadAdv = () => {
+  const saved = readJson('advFilter', null);
+  const rows = Array.isArray(saved?.rows) ? saved.rows.filter((r) => r && FIELDS[r.field] && OPS[r.op] && typeof r.value === 'string').map((r) => ({ on: r.on !== false, field: r.field, op: r.op, value: r.value })) : [];
+  return { rows: rows.length ? rows : [blankRow()], mode: saved?.mode === 'any' ? 'any' : 'all', open: false, name: typeof saved?.name === 'string' ? saved.name : null };
+};
+let adv = loadAdv();
+let savedFilters = (() => {
+  const list = readJson('savedFilters', []);
+  return Array.isArray(list) ? list.filter((x) => x && typeof x.name === 'string' && Array.isArray(x.rows)) : [];
+})();
+const advActive = () => adv.rows.filter((r) => r.on && r.value !== '');
+const persistAdv = () => localStorage.setItem('advFilter', JSON.stringify({ rows: adv.rows, mode: adv.mode, name: adv.name }));
+const advMatch = (f) => {
+  const rows = advActive();
+  if (!rows.length) return true;
+  const test = (r) => OPS[r.op](FIELDS[r.field](f), r.value);
+  return adv.mode === 'any' ? rows.some(test) : rows.every(test);
+};
+const filtersOn = () => chip !== 'All' || advActive().length > 0;
+function resetFilters() {
+  chip = 'All';
+  adv = { rows: [blankRow()], mode: 'all', open: adv.open, name: null };
+  persistAdv();
+  renderBar();
+  render();
+}
+function renderBar() {
+  const bar = $('fbar');
+  bar.hidden = !adv.open;
+  if (!adv.open) return;
+  const changed = () => {
+    adv.name = null;
+    persistAdv();
+    const save = bar.querySelector('.ffoot .primary');
+    if (save) save.disabled = !advActive().length;
+    render();
+  };
+  const select = (options, value, onchange) => {
+    const node = el('select', {}, ...options.map((o) => el('option', { value: o, textContent: o })));
+    node.value = value;
+    node.onchange = () => onchange(node.value);
+    return node;
+  };
+  const rows = adv.rows.map((r, i) => {
+    const input = el('input', { type: 'text', value: r.value, placeholder: 'Text', spellcheck: false, ariaLabel: 'Filter value' });
+    const bad = () => input.classList.toggle('bad', /Regex/.test(r.op) && r.value !== '' && !regexOf(r.value));
+    input.oninput = () => { r.value = input.value; bad(); changed(); };
+    bad();
+    const on = el('input', { type: 'checkbox', checked: r.on, title: 'On / off', ariaLabel: 'Enable this filter' });
+    on.onchange = () => { r.on = on.checked; changed(); };
+    return el('div', { className: 'frow' }, on,
+      select(Object.keys(FIELDS), r.field, (v) => { r.field = v; changed(); }),
+      select(Object.keys(OPS), r.op, (v) => { r.op = v; bad(); changed(); }),
+      input,
+      button('−', () => { adv.rows.splice(i, 1); if (!adv.rows.length) adv.rows.push(blankRow()); changed(); renderBar(); }, { className: 'fbtn', title: 'Remove this filter', ariaLabel: 'Remove filter' }),
+      button('+', () => { adv.rows.splice(i + 1, 0, blankRow()); persistAdv(); renderBar(); bar.querySelectorAll('.frow input[type=text]')[i + 1]?.focus(); }, { className: 'fbtn', title: 'Add a filter', ariaLabel: 'Add filter' }));
+  });
+  bar.replaceChildren(...rows, el('div', { className: 'ffoot' },
+    select(['AND all filters', 'OR any filter'], adv.mode === 'any' ? 'OR any filter' : 'AND all filters', (v) => { adv.mode = v.startsWith('OR') ? 'any' : 'all'; changed(); }),
+    el('span', { className: 'fhint', textContent: 'Show ⌥⌘F · New row +  · Hide Esc' }),
+    button('Reset', resetFilters, { title: 'Clear every filter' }),
+    button('Save', saveFilterSheet, { className: 'primary', title: 'Save these filters as a named preset', disabled: !advActive().length })));
+}
+function saveFilterSheet() {
+  const name = field('Name', adv.name ?? '');
+  const save = () => {
+    const text = name.input.value.trim().slice(0, 40);
+    if (!text) return;
+    const entry = { name: text, mode: adv.mode, rows: advActive().map((r) => ({ ...r })) };
+    const at = savedFilters.findIndex((x) => x.name === text);
+    if (at >= 0) savedFilters[at] = entry;
+    else savedFilters.push(entry);
+    localStorage.setItem('savedFilters', JSON.stringify(savedFilters));
+    adv.name = text;
+    persistAdv();
+    $('sheet').close();
+    render();
+  };
+  name.input.onkeydown = (e) => { if (e.key === 'Enter') save(); };
+  sheet('Save filter', name.node, el('div', { className: 'actions' }, button('Save', save, { className: 'primary' })));
+  name.input.focus();
+}
+function applySaved(entry) {
+  if (adv.name === entry.name) return resetFilters();
+  adv = { rows: entry.rows.filter((r) => FIELDS[r.field] && OPS[r.op]).map((r) => ({ on: true, field: r.field, op: r.op, value: String(r.value) })), mode: entry.mode === 'any' ? 'any' : 'all', open: adv.open, name: entry.name };
+  if (!adv.rows.length) adv.rows.push(blankRow());
+  persistAdv();
+  renderBar();
+  render();
+}
+function toggleBar(force) {
+  adv.open = force ?? !adv.open;
+  renderBar();
+  if (adv.open) $('fbar').querySelector('input[type=text]')?.focus();
+}
 
 /* List and sidebar */
 
@@ -76,7 +218,7 @@ const inSource = (f, src = source) => {
   if (host !== undefined && parseUrl(f.url).hostname !== host) return false;
   return base === `host:${parseUrl(f.url).hostname}` || base === `app:${f.app}` || base === `device:${f.app}` || (base.startsWith('fav:') && favMatchOf(src, f));
 };
-const visible = () => flows.filter((f) => inSource(f) && CHIPS[chip](f));
+const visible = () => flows.filter((f) => inSource(f) && CHIPS[chip](f) && advMatch(f));
 
 const favorites = (() => {
   try {
@@ -434,11 +576,26 @@ function render() {
   picked = new Set([...picked].filter((id) => alive.has(id)));
   paint();
   renderSidebar();
-  $('chips').replaceChildren(...Object.keys(CHIPS).map((name) =>
-    button(name, () => {
-      chip = name;
-      render();
-    }, { className: `chip${chip === name ? ' active' : ''}` })));
+  $('chips').replaceChildren(
+    ...Object.keys(CHIPS).map((name) =>
+      button(name, () => {
+        chip = name;
+        render();
+      }, { className: `chip${chip === name ? ' active' : ''}` })),
+    ...savedFilters.map((entry) => {
+      const node = button(entry.name, () => applySaved(entry), { className: `chip saved${adv.name === entry.name ? ' active' : ''}`, title: 'Saved filter. Right-click to delete' });
+      node.oncontextmenu = (e) => {
+        e.preventDefault();
+        openMenu(e.clientX, e.clientY, {}, [[`Delete “${entry.name}”`, () => {
+          savedFilters = savedFilters.filter((x) => x !== entry);
+          localStorage.setItem('savedFilters', JSON.stringify(savedFilters));
+          if (adv.name === entry.name) adv.name = null;
+          render();
+        }, { danger: true }]]);
+      };
+      return node;
+    }),
+    ...(filtersOn() ? [button('Reset Filters', resetFilters, { className: 'chip reset' })] : []));
 }
 
 const stamp = (f) => `${f.id} ${f.state} ${f.status} ${f.size} ${f.messages}`;
@@ -1558,6 +1715,7 @@ async function clear() {
 }
 
 let lanAddress = '';
+let proxyInfo = { ip: '127.0.0.1', port: 0, lan: false };
 
 let wizardTimer = null;
 
@@ -1565,12 +1723,29 @@ async function showStatus() {
   const { port, systemProxy, lan, lanRemembered } = await invoke('status');
   lanAddress = lan ? `${lan}:${port}` : '';
   $('address').querySelector('code').textContent = lan ? lanAddress : `127.0.0.1:${port}`;
+  proxyInfo = { ip: lan || '127.0.0.1', port, lan: Boolean(lan) };
   return { lan, lanRemembered };
 }
 
 $('clear').onclick = run(clear);
 $('compose').onclick = run(() => composer());
-$('address').onclick = run(() => wizard());
+$('address').onclick = run((e) => {
+  if (menu) return closeMenu();
+  const box = $('address').getBoundingClientRect();
+  const line = (label, value) => el('div', { className: 'pline' }, el('span', { textContent: label }), el('strong', { textContent: value }));
+  closeMenu();
+  menu = el('div', { className: 'menu popover', role: 'dialog', ariaLabel: 'Proxy status' },
+    line('IP', proxyInfo.ip),
+    line('Proxy Port', String(proxyInfo.port)),
+    line('Reachable from', proxyInfo.lan ? 'Wi-Fi and this Mac' : 'This Mac only'),
+    el('div', { className: 'pbtns' },
+      button('Connect a Device…', () => { closeMenu(); wizard(); }, { className: 'primary' }),
+      button('Settings…', () => { closeMenu(); settings(); })));
+  menu.style.left = `${Math.max(8, box.left + box.width / 2 - 140)}px`;
+  menu.style.top = `${box.bottom + 8}px`;
+  document.body.append(menu);
+  e?.stopPropagation?.();
+});
 $('settings').onclick = run(() => settings());
 window.__menu = run((id) => {
   if ($('sheet').open) $('sheet').close();
@@ -1591,6 +1766,8 @@ document.onkeydown = run(async (e) => {
   if ($('sheet').open) return;
   const typing = e.target.closest('input, textarea, select, [contenteditable], .content, pre');
   const key = e.key.toLowerCase();
+  if (e.metaKey && e.altKey && e.code === 'KeyF') { e.preventDefault(); return toggleBar(); }
+  if (e.key === 'Escape' && adv.open && e.target.closest('#fbar')) { e.preventDefault(); return toggleBar(false); }
   if (e.metaKey && !typing && picked.size) {
     const hit = (cond, action) => { if (!cond) return false; e.preventDefault(); action(); return true; };
     if (hit(key === 'c' && !e.shiftKey && !window.getSelection().toString(), copyUrls)) return;
