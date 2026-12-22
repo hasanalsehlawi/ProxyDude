@@ -171,6 +171,20 @@ async fn system_proxy_state(core: Core<'_>) -> Result<&'static str, String> {
 }
 
 #[tauri::command]
+async fn adb_devices(core: Core<'_>) -> Result<Vec<Value>, String> {
+    let engine = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || engine.adb_devices()).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn adb_setup(core: Core<'_>, serial: String, on: bool) -> Result<(), String> {
+    let engine = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || if on { engine.adb_setup(&serial) } else { engine.adb_clear(&serial) })
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn trust_ca(core: Core<'_>) -> Result<(), String> {
     core.trust_ca()
 }
@@ -211,6 +225,8 @@ fn main() {
             setup_qr,
             set_system_proxy,
             trust_ca,
+            adb_devices,
+            adb_setup,
             repeat,
             trust_simulator,
             export_flows,

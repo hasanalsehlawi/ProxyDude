@@ -256,10 +256,7 @@ const headerColumn = (id) => {
   return { id, label: name, width: HEADER_WIDTH, cell: value, sort: value, dim: true, header: true, side, name };
 };
 const defOf = (id) => COLUMN_DEFS.find((d) => d.id === id) ?? headerColumn(id);
-const columns = () => [
-  ...COLUMN_DEFS.filter((d) => layout.visible.includes(d.id)),
-  ...layout.visible.filter((id) => id.includes(':')).map(headerColumn),
-];
+const columns = () => layout.visible.map(defOf);
 const widthOf = (c) => layout.widths[c.id] ?? c.width;
 const headerNames = (side) => layout.visible.filter((id) => id.startsWith(`${side}:`)).map((id) => id.slice(4));
 
@@ -1379,13 +1376,26 @@ async function wizard(which = platform) {
   const wifi = step(1, !!lan, 'Allow Wi-Fi access',
     lan ? ['Listening on ', code(`${lan}:${port}`), '. Phone and Mac must be on the same network.'] : 'Lets devices on your network connect. Off by default; you confirm first.',
     lan ? null : button('Enable', () => toggleLan(true), { className: 'primary' }));
+  let phones = null;
+  if (which === 'android') phones = await invoke('adb_devices').catch((e) => String(e));
+  const auto = () => {
+    const rows = Array.isArray(phones) ? phones : [];
+    const detail = !Array.isArray(phones) ? phones
+      : rows.length ? 'Connected over USB or wireless debugging. Sets the proxy and copies the certificate to Downloads; you still tap Install in Android Settings.'
+        : 'Connect the phone with USB debugging on, then accept the prompt on the phone.';
+    return step('A', rows.some((d) => d.state === 'device'), 'One-click setup (adb)', detail,
+      el('span', {}, ...rows.flatMap((d) => d.state === 'device' ? [
+        button(`Set up ${d.label}`, async () => { await invoke('adb_setup', { serial: d.serial, on: true }); notify('Proxy set; finish installing the certificate on the phone'); }, { className: 'primary' }),
+        button('Clear proxy', async () => { await invoke('adb_setup', { serial: d.serial, on: false }); notify('Proxy cleared'); })]
+        : [el('span', { textContent: `${d.label}: ${d.state} (accept the debugging prompt on the phone)` })])));
+  };
   const steps = {
     ios: [wifi,
       step(2, false, 'Set the proxy on the iPhone', lan
-        ? ['Settings > Wi-Fi > (i) next to your network > Configure Proxy > Manual. Server ', code(lan), ', port ', code(port), '.'] : 'Needs the address from step 1.'),
+        ? ['Settings > Wi-Fi > (i) next to your network > Configure Proxy > Manual. Server ', code(lan), ', port ', code(port), '. iOS does not let a profile or app set this for you.'] : 'Needs the address from step 1.'),
       install(el('span', {}, 'iPhone: tap Download profile, then Allow. Open Settings > Profile Downloaded > Install. Then Settings > General > About > Certificate Trust Settings > turn ProxyDude on. Use Safari.')),
       seen(peers, 'Open any app or website on the iPhone; it appears here.')],
-    android: [wifi,
+    android: [auto(), wifi,
       step(2, false, 'Set the proxy on the phone', lan
         ? ['Settings > Wi-Fi > your network > Advanced > Proxy > Manual. Host ', code(lan), ', port ', code(port), '.'] : 'Needs the address from step 1.'),
       install(el('span', {}, 'Android: tap Download certificate (saved to Downloads). Then Settings > Security > Encryption and credentials > Install a certificate > CA certificate > Install anyway, and pick ProxyDude.crt. Apps that only trust system certificates will not be decrypted.')),
@@ -1461,6 +1471,8 @@ function applyColumns() {
   table.querySelectorAll('col').forEach((col, i) => (col.style.width = `${widthOf(cols[i])}px`));
 }
 
+let dragging = null;
+
 function buildHead() {
   const table = document.querySelector('#list table');
   const cols = (active = columns());
@@ -1492,6 +1504,30 @@ function buildHead() {
       applyColumns();
     };
     th.append(grip);
+    th.draggable = true;
+    th.ondragstart = (e) => {
+      e.dataTransfer.setData('text/plain', c.id);
+      e.dataTransfer.effectAllowed = 'move';
+      dragging = c.id;
+    };
+    th.ondragend = () => {
+      dragging = null;
+      $('head').querySelectorAll('th').forEach((t) => t.classList.remove('over'));
+    };
+    th.ondragover = (e) => {
+      if (!dragging || dragging === c.id) return;
+      e.preventDefault();
+      th.classList.add('over');
+    };
+    th.ondragleave = () => th.classList.remove('over');
+    th.ondrop = (e) => {
+      e.preventDefault();
+      const from = layout.visible.indexOf(dragging);
+      const to = layout.visible.indexOf(c.id);
+      if (from < 0 || to < 0 || from === to) return;
+      layout.visible.splice(to, 0, ...layout.visible.splice(from, 1));
+      changeColumns();
+    };
     th.onclick = () => {
       sort = c.id === sort.key ? { key: c.id, dir: sort.dir === 'asc' ? 'desc' : 'asc' }
         : { key: c.id, dir: c.id === 'time' || c.id === 'id' ? 'desc' : 'asc' };

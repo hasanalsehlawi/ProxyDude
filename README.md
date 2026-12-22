@@ -41,6 +41,8 @@ The CA and its key are in `~/Library/Application Support/dev.proxydude.app`. Any
 - Proxyman-style column picker (right-click a header): 27 built-in columns plus any request or response header, comments, edit markers, GraphQL operation name
 - Themes in Settings: System, Light, Dark, Dracula, Nord, One Dark, Monokai, GitHub, Solarized, plus an accent colour
 - Open Charles (.chlz, .chlsj) and Proxyman (.proxymanlogv2) sessions via Open, drag-and-drop or double-click
+- Drag column headers to reorder them (saved)
+- Android one-click setup over adb (USB or wireless debugging): sets the proxy through adb reverse and copies the certificate; installing it still needs a tap on the phone
 - View-as selector for bodies (Auto, JSON, XML, HTML, Form, Text, Hex)
 - Sortable columns; bodies up to 16 MB are captured and large JSON/XML open as a paged tree
 - Interactive JSON and XML tree (collapse, expand all, search, copy value or path) with a Pretty toggle

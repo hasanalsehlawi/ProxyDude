@@ -1,6 +1,7 @@
 mod ca;
 pub mod flow;
 mod handler;
+mod adb;
 mod har;
 mod importers;
 mod net;
@@ -592,6 +593,21 @@ impl Engine {
             self.shared.store.add(flow);
         }
         Ok(())
+    }
+
+    pub fn adb_devices(&self) -> Result<Vec<Value>, String> {
+        Ok(adb::devices()?
+            .into_iter()
+            .map(|d| json!({ "serial": d.serial, "label": d.label, "state": d.state }))
+            .collect())
+    }
+
+    pub fn adb_setup(&self, serial: &str) -> Result<(), String> {
+        adb::setup(serial, self.port(), &self.dir.join("ca.pem"))
+    }
+
+    pub fn adb_clear(&self, serial: &str) -> Result<(), String> {
+        adb::clear(serial, self.port())
     }
 
     pub fn set_system_proxy(&self, on: bool) -> Result<(), String> {
