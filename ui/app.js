@@ -64,16 +64,17 @@ const CHIPS = {
 
 /* List and sidebar */
 
-const favMatch = (f) => {
-  const [, kind, ...rest] = source.split(':');
+const favMatch = (f) => favMatchOf(source, f);
+const favMatchOf = (src, f) => {
+  const [, kind, ...rest] = src.split(':');
   return favKey(f, kind) === rest.join(':');
 };
 
-const inSource = (f) => {
-  if (source === 'all') return true;
-  const [base, host] = source.split('\t');
+const inSource = (f, src = source) => {
+  if (src === 'all') return true;
+  const [base, host] = src.split('\t');
   if (host !== undefined && parseUrl(f.url).hostname !== host) return false;
-  return base === `host:${parseUrl(f.url).hostname}` || base === `app:${f.app}` || base === `device:${f.app}` || (base.startsWith('fav:') && favMatch(f));
+  return base === `host:${parseUrl(f.url).hostname}` || base === `app:${f.app}` || base === `device:${f.app}` || (base.startsWith('fav:') && favMatchOf(src, f));
 };
 const visible = () => flows.filter((f) => inSource(f) && CHIPS[chip](f));
 
@@ -135,6 +136,15 @@ function renderSidebar() {
       source = key;
       render();
     }, { className: `source${source === key ? ' active' : ''}`, title: label });
+    node.oncontextmenu = (e) => {
+      e.preventDefault();
+      const ids = flows.filter((f) => inSource(f, key)).map((f) => f.id);
+      const what = key.includes('\t') ? `${label} on ${key.split('\t')[0].split(':').slice(1).join(':')}` : label;
+      openMenu(e.clientX, e.clientY, {}, [
+        [`Export ${what} as HAR…`, () => invoke('export_flows', { ids, session: false }), { disabled: !ids.length }],
+        [`Export ${what} as ProxyDude session…`, () => invoke('export_flows', { ids, session: true }), { disabled: !ids.length }],
+      ]);
+    };
     node.append(el('i', { className: tunnel ? 'tunnel' : '' }), el('span', { textContent: label }),
       el('small', { textContent: total }));
     return node;
