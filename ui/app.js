@@ -390,6 +390,7 @@ function pick(down, id) {
   if (!down.shiftKey) run(() => select(id))();
   const list = $('list');
   const move = (e) => {
+    window.getSelection()?.removeAllRanges();
     const box = list.getBoundingClientRect();
     if (e.clientY < box.top + 24) list.scrollTop -= 16;
     else if (e.clientY > box.bottom - 24) list.scrollTop += 16;
@@ -1496,6 +1497,10 @@ function openMenu(x, y, f, items = menuItems(f)) {
   menu.querySelector('button:not(:disabled)')?.focus();
 }
 
+$('list').addEventListener('selectstart', (e) => e.preventDefault());
+$('list').addEventListener('mousedown', (e) => {
+  if (e.button === 0 && !e.target.closest('input, textarea')) e.preventDefault();
+});
 $('flows').addEventListener('contextmenu', run(async (event) => {
   const tr = event.target.closest('tr');
   if (!tr) return;
@@ -1813,33 +1818,64 @@ function buildHead() {
     th.onpointerdown = (down) => {
       if (down.button !== 0 || down.target === grip) return;
       const cells = [...$('head').children];
-      let moving = false;
-      let over = null;
-      const mark = (t) => {
-        over?.classList.remove('over');
-        over = t;
-        over?.classList.add('over');
+      const from = cells.indexOf(th);
+      let ghost = null;
+      let line = null;
+      let to = from;
+      let frame = 0;
+      let last = down;
+      const place = () => {
+        frame = 0;
+        const rects = cells.map((t) => t.getBoundingClientRect());
+        const mine = rects[from];
+        const x = last.clientX;
+        to = rects.findIndex((r) => x < r.right);
+        if (to < 0) to = cells.length - 1;
+        ghost.style.transform = `translate3d(${last.clientX - down.clientX}px, 0, 0)`;
+        // Headers between the old and new slot slide aside, so the gap shows where it will land.
+        cells.forEach((t, i) => {
+          const shift = from < to && i > from && i <= to ? -mine.width : from > to && i < from && i >= to ? mine.width : 0;
+          t.style.transform = shift ? `translate3d(${shift}px, 0, 0)` : '';
+        });
+        const edge = to > from ? rects[to].right : rects[to].left;
+        const list = $('list').getBoundingClientRect();
+        line.style.transform = `translate3d(${edge - 1}px, ${mine.top}px, 0)`;
+        line.style.height = `${list.bottom - mine.top}px`;
       };
-      const at = (x) => cells.find((t) => x >= t.getBoundingClientRect().left && x < t.getBoundingClientRect().right);
-      const move = (e) => {
-        if (!moving && Math.abs(e.clientX - down.clientX) < 6) return;
-        moving = true;
+      const start = () => {
+        const r = th.getBoundingClientRect();
+        ghost = th.cloneNode(true);
+        ghost.classList.add('ghost');
+        ghost.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
+        line = el('div', { className: 'drop-line' });
+        document.body.append(ghost, line);
         th.classList.add('lifted');
-        const target = at(e.clientX);
-        mark(target && target !== th ? target : null);
+        $('head').classList.add('reordering');
+        document.body.classList.add('dragging');
       };
-      const up = (e) => {
+      const move = (e) => {
+        last = e;
+        window.getSelection()?.removeAllRanges();
+        if (!ghost) {
+          if (Math.abs(e.clientX - down.clientX) < 6) return;
+          start();
+        }
+        if (!frame) frame = requestAnimationFrame(place);
+      };
+      const up = () => {
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
+        cancelAnimationFrame(frame);
+        if (!ghost) return;
+        ghost.remove();
+        line.remove();
+        document.body.classList.remove('dragging');
+        $('head').classList.remove('reordering');
+        cells.forEach((t) => (t.style.transform = ''));
         th.classList.remove('lifted');
-        mark(null);
-        if (!moving) return;
         suppressClick = true;
         setTimeout(() => (suppressClick = false));
-        const target = at(e.clientX);
-        const from = layout.visible.indexOf(c.id);
-        const to = target ? cells.indexOf(target) : -1;
-        if (from < 0 || to < 0 || from === to) return;
+        if (to === from) return;
         layout.visible.splice(to, 0, ...layout.visible.splice(from, 1));
         changeColumns();
       };

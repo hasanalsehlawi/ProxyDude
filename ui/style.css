@@ -380,3 +380,11 @@ header .name { font-size: 14px; letter-spacing: .2px; }
 header .bar { flex: none; justify-content: center; }
 header .tools { justify-self: end; }
 .pill { min-width: 240px; justify-content: center; }
+
+html, body, #list, #list * { -webkit-user-select: none; user-select: none; }
+body.dragging, body.dragging * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
+#head.reordering th { transition: transform .16s cubic-bezier(.2, .8, .2, 1); }
+th.lifted { opacity: .25; }
+th.ghost { position: fixed; z-index: 30; margin: 0; display: flex; align-items: center; pointer-events: none; background: var(--panel); border-radius: 6px; box-shadow: 0 8px 24px #0006, 0 0 0 1px var(--accent); will-change: transform; }
+th.ghost .grip { display: none; }
+.drop-line { position: fixed; left: 0; top: 0; width: 2px; z-index: 29; background: var(--accent); pointer-events: none; will-change: transform; }
