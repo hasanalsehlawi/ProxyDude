@@ -4,3 +4,4 @@ target/
 *.key
 .DS_Store
 app/gen/
+dist/

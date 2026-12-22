@@ -83,3 +83,15 @@ Bodies are kept up to 2 MB, and traffic is held in memory until saved. Saved ses
 ```bash
 cargo test && cargo clippy --all-targets
 ```
+
+## Sharing the app
+
+```sh
+./scripts/package.sh   # universal (Apple silicon + Intel), ad-hoc signed -> dist/ProxyDude.zip and .dmg
+```
+
+The app is not notarized (that needs a paid Apple Developer account), so on another Mac, macOS blocks it the first time. Pick one:
+
+- Move it to Applications, right-click it, choose **Open**, then **Open** again.
+- Or run `xattr -cr /Applications/ProxyDude.app` once and open it normally.
+- On macOS 15 and later, if there is no Open button: System Settings > Privacy & Security > **Open Anyway**.
