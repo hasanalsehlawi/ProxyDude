@@ -65,8 +65,6 @@ const CHIPS = {
   '3xx': (f) => f.status >= 300 && f.status < 400,
   '4xx': (f) => f.status >= 400 && f.status < 500,
   '5xx': (f) => f.status >= 500 && f.status < 600,
-  'No Images': (f) => kind(f.type) !== 'image',
-  'Only API Calls': (f) => f.method !== 'CONNECT' && (/json|xml|graphql/.test(f.type ?? '') || /\/api\//i.test(parseUrl(f.url).pathname)),
 };
 
 /* Advanced filters: rows of field + operator + value, combined with AND / OR, savable as named presets */
