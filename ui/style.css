@@ -60,7 +60,7 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; background:
 table { width: 100%; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; }
 th, td { padding: 0 8px; height: 24px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 th { position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom: 1px solid var(--line); color: var(--dim); font-size: 11px; font-weight: 600; }
-td:nth-child(1), td:nth-child(6), td:nth-child(7), td:nth-child(8), td:nth-child(9) { color: var(--dim); }
+td.dim { color: var(--dim); }
 tbody tr:nth-child(even) { background: var(--hover); }
 tbody tr.selected { background: var(--accent); }
 tbody tr.selected td, tbody tr.selected .badge { color: #fff; }
@@ -147,11 +147,10 @@ button.primary:hover { filter: brightness(1.08); }
 
 th, td { height: 26px; }
 th { letter-spacing: .3px; text-transform: uppercase; font-size: 10px; }
-td:nth-child(4) { font-weight: 500; }
-td:nth-child(5) { color: var(--dim); }
+td.strong { font-weight: 500; }
 tbody tr { transition: background .08s; }
 tbody tr:hover:not(.selected) { background: color-mix(in srgb, var(--accent) 8%, transparent); }
-tbody tr.selected td:nth-child(5) { color: #ffffffcc; }
+tbody tr.selected td.dim { color: #ffffffcc; }
 .badge { min-width: 50px; text-align: center; padding: 2px 6px; border-radius: 5px; font-size: 10px; letter-spacing: .3px; }
 tr.selected .badge { background: #ffffff2e; }
 #empty { gap: 6px; }
@@ -324,3 +323,12 @@ th.sorted[data-dir="desc"]::after { content: "▼"; }
 .more { margin: 4px 0 4px 14px; font-size: 11px; }
 .viewtype { font-size: 11px; padding: 1px 4px; }
 .bodybar .error:empty, .error:empty { display: none; }
+
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.menu.sub { max-height: 70vh; overflow: auto; }
+.menu button.checked::before { content: "✓"; position: absolute; left: 6px; }
+.menu button { position: relative; }
+.menu button.has-sub::after { content: "›"; position: absolute; right: 10px; }
+.menu { max-height: calc(100vh - 8px); overflow: auto; }
+.menu.checks button { padding-left: 26px; }
+.menu.checks button.checked::before { left: 9px; }

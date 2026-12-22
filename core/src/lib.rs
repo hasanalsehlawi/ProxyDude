@@ -48,11 +48,26 @@ pub struct Shared {
     dir: PathBuf,
     /// The Mac's address on the network while LAN access is on.
     lan_ip: RwLock<Option<IpAddr>>,
+    /// Server address last connected for each host and port.
+    peers: Mutex<HashMap<String, String>>,
     /// App name by client connection.
     apps: Mutex<HashMap<SocketAddr, Option<String>>>,
 }
 
 impl Shared {
+    fn peer_key(host: &str, port: u16) -> String {
+        format!("{}:{port}", host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase())
+    }
+
+    fn note_peer(&self, host: &str, port: u16, stream: &tokio::net::TcpStream) {
+        let Ok(addr) = stream.peer_addr() else { return };
+        let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        if peers.len() >= 2000 {
+            peers.clear();
+        }
+        peers.insert(Self::peer_key(host, port), addr.ip().to_string());
+    }
+
     fn rules(&self) -> Arc<Rules> {
         self.rules.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -139,7 +154,9 @@ fn preview(body: &[u8], headers: &Headers) -> Option<String> {
 fn summary(f: &Flow) -> Value {
     json!({ "id": f.id, "time": f.time, "method": f.method, "url": f.url, "status": f.status,
             "size": f.size, "duration": f.duration, "state": f.state, "messages": f.messages.len(), "app": f.app, "color": f.color,
-            "type": flow::header(&f.res_headers, "content-type") })
+            "type": flow::header(&f.res_headers, "content-type"),
+            "reqSize": f.req_size, "resSize": f.res_size, "reqWire": f.req_body.len(),
+            "latency": f.latency, "reqMs": f.req_ms, "edits": f.edits, "comment": f.comment, "gql": f.gql })
 }
 
 impl Engine {
@@ -172,6 +189,7 @@ impl Engine {
             port: listener.local_addr()?.port(),
             dir: dir.into(),
             lan_ip: RwLock::default(),
+            peers: Mutex::default(),
         });
         let https = hyper_rustls::HttpsConnectorBuilder::new()
             .with_tls_config(tls.clone())
@@ -263,7 +281,49 @@ impl Engine {
     }
 
     pub fn list(&self, query: &str) -> Vec<Value> {
-        self.shared.store.filter(query, summary)
+        self.list_columns(query, &[], &[])
+    }
+
+    /// The list, with the server address and the chosen header values for each request.
+    pub fn list_columns(&self, query: &str, req: &[String], res: &[String]) -> Vec<Value> {
+        let peers = self.shared.peers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let headers = |list: &[String], from: &Headers| -> Value {
+            list.iter()
+                .map(|name| {
+                    let value = from.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.clone());
+                    (name.clone(), json!(value))
+                })
+                .collect::<serde_json::Map<_, _>>()
+                .into()
+        };
+        self.shared.store.filter(query, |f| {
+            let mut value = summary(f);
+            let uri: Option<Uri> = f.url.parse().ok();
+            if let Some(uri) = uri.as_ref().filter(|u| u.host().is_some()) {
+                let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("http") { 80 } else { 443 });
+                value["serverIp"] = json!(peers.get(&Shared::peer_key(uri.host().unwrap_or_default(), port)));
+            }
+            if !req.is_empty() || !res.is_empty() {
+                value["h"] = json!({ "req": headers(req, &f.req_headers), "res": headers(res, &f.res_headers) });
+            }
+            value
+        })
+    }
+
+    /// Header names seen so far, for the column picker.
+    pub fn header_names(&self) -> Value {
+        let names = self.shared.store.filter("", |f| {
+            let lower = |h: &Headers| h.iter().map(|(k, _)| k.to_ascii_lowercase()).collect::<Vec<_>>();
+            (lower(&f.req_headers), lower(&f.res_headers))
+        });
+        let req: std::collections::BTreeSet<String> = names.iter().flat_map(|(r, _)| r.clone()).collect();
+        let res: std::collections::BTreeSet<String> = names.iter().flat_map(|(_, r)| r.clone()).collect();
+        json!({ "req": req.into_iter().take(500).collect::<Vec<_>>(), "res": res.into_iter().take(500).collect::<Vec<_>>() })
+    }
+
+    pub fn set_comment(&self, id: u64, comment: String) {
+        let comment = comment.chars().take(2000).collect();
+        self.shared.store.update(id, |f| f.comment = comment);
     }
 
     pub fn detail(&self, id: u64) -> Option<Value> {

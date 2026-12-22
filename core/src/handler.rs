@@ -153,6 +153,10 @@ fn edit_request(
     Ok(rebody(&mut parts.headers, original, shown, edit.body))
 }
 
+fn changed(edit: &Edit) -> bool {
+    edit.method.is_some() || edit.url.is_some() || edit.status.is_some() || edit.headers.is_some() || edit.body.is_some()
+}
+
 fn edit_response(
     parts: &mut ResponseParts,
     original: Vec<u8>,
@@ -536,6 +540,7 @@ impl Handler {
             Ok(remote) => remote,
             Err(e) => return self.fail(e.to_string()).into(),
         };
+        self.shared.note_peer(host, port, &remote);
         tokio::spawn(async move {
             if let Ok(upgraded) = hyper::upgrade::on(&mut req).await {
                 let _ =
@@ -568,6 +573,7 @@ impl Handler {
                 .await?
                 .unwrap_or_default();
             body = edit_request(&mut parts, original, shown, edit)?;
+            store.update(id, |f| f.edits.push("Script".into()));
         }
 
         if stops.iter().any(|b| b.request) {
@@ -586,6 +592,9 @@ impl Handler {
             if edit.abort {
                 return Err("aborted at breakpoint".into());
             }
+            if changed(&edit) {
+                store.update(id, |f| f.edits.push("Breakpoint".into()));
+            }
             body = edit_request(&mut parts, original, shown, edit)?;
         }
         store.update(id, |f| {
@@ -597,8 +606,9 @@ impl Handler {
 
         let url = parts.uri.to_string();
         if let Some(mock) = rules.mocks.iter().find(|m| matches(&m.pattern, &url)) {
+            store.update(id, |f| f.edits.push("Mock".into()));
             let sent = read_all(body).await?;
-            store.update(id, |f| f.req_body = sent);
+            store.update(id, |f| f.set_req_body(sent));
             let mut headers = to_map(&mock.headers)?;
             for name in [CONTENT_LENGTH, TRANSFER_ENCODING, CONTENT_ENCODING] {
                 headers.remove(name);
@@ -611,8 +621,9 @@ impl Handler {
             return Ok(self.response(response).await.into());
         }
         if let Some(rule) = rules.map_local.iter().find(|r| matches(&r.pattern, &url)) {
+            store.update(id, |f| f.edits.push("Map Local".into()));
             let sent = read_all(body).await?;
-            store.update(id, |f| f.req_body = sent);
+            store.update(id, |f| f.set_req_body(sent));
             let file = tokio::fs::read(&rule.file)
                 .await
                 .map_err(|e| format!("map local {}: {e}", rule.file))?;
@@ -621,12 +632,14 @@ impl Handler {
         }
         if let Some(rule) = rules.map_remote.iter().find(|r| matches(&r.pattern, &url)) {
             parts.uri = map_remote(&parts.uri, &rule.target)?;
+            store.update(id, |f| f.edits.push("Map Remote".into()));
             parts.headers.remove(HOST);
         }
 
+        store.update(id, |f| f.req_ms = Some(now().saturating_sub(f.time)));
         let shared = self.shared.clone();
         let body = tee(body, move |kept, _, _| {
-            shared.store.update(id, |f| f.req_body = kept)
+            shared.store.update(id, |f| f.set_req_body(kept))
         });
         Ok(Request::from_parts(parts, body).into())
     }
@@ -636,6 +649,9 @@ impl Handler {
             return res;
         }
         let id = self.flow;
+        self.shared.store.update(id, |f| {
+            f.latency.get_or_insert(now().saturating_sub(f.time));
+        });
         let (mut parts, mut body) = res.into_parts();
 
         let rules = self.shared.rules();
@@ -664,6 +680,7 @@ impl Handler {
                 Ok(body) => body,
                 Err(error) => return self.fail(error),
             };
+            self.shared.store.update(id, |f| f.edits.push("Script".into()));
         }
 
         if self.response_breakpoint {
@@ -685,6 +702,9 @@ impl Handler {
             if edit.abort {
                 return self.fail("aborted at breakpoint".into());
             }
+            if changed(&edit) {
+                self.shared.store.update(id, |f| f.edits.push("Breakpoint".into()));
+            }
             body = match edit_response(&mut parts, original, shown, edit) {
                 Ok(body) => body,
                 Err(error) => return self.fail(error),
@@ -698,7 +718,7 @@ impl Handler {
         let shared = self.shared.clone();
         let body = tee(body, move |kept, size, error| {
             shared.store.update(id, |f| {
-                f.res_body = kept;
+                f.set_res_body(kept);
                 f.size = size;
             });
             shared.store.finish(id, error);

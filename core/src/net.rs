@@ -183,21 +183,17 @@ impl tower_service::Service<hyper::Uri> for Dialer {
 
     fn call(&mut self, uri: Uri) -> Self::Future {
         let rules = self.0.rules();
+        let shared = self.0.clone();
         Box::pin(async move {
             let plain = uri.scheme_str() == Some("http");
             let (stream, proxied) = match upstream(&rules)? {
                 Some((false, proxy)) if plain => (TcpStream::connect(proxy).await?, true),
                 _ => {
                     let host = uri.host().ok_or_else(|| io::Error::other("missing host"))?;
-                    (
-                        dial(
-                            &rules,
-                            host,
-                            uri.port_u16().unwrap_or(if plain { 80 } else { 443 }),
-                        )
-                        .await?,
-                        false,
-                    )
+                    let port = uri.port_u16().unwrap_or(if plain { 80 } else { 443 });
+                    let stream = dial(&rules, host, port).await?;
+                    shared.note_peer(host, port, &stream);
+                    (stream, false)
                 }
             };
             Ok(Dialed {

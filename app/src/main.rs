@@ -13,8 +13,20 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 type Core<'a> = State<'a, Arc<Engine>>;
 
 #[tauri::command]
-fn list(core: Core, query: String) -> Vec<Value> {
-    core.list(&query)
+fn list(core: Core, query: String, req_headers: Option<Vec<String>>, res_headers: Option<Vec<String>>) -> Vec<Value> {
+    // Header columns are bounded so a request cannot ask for unbounded work.
+    let cap = |v: Option<Vec<String>>| v.unwrap_or_default().into_iter().take(20).collect::<Vec<_>>();
+    core.list_columns(&query, &cap(req_headers), &cap(res_headers))
+}
+
+#[tauri::command]
+fn header_names(core: Core) -> Value {
+    core.header_names()
+}
+
+#[tauri::command]
+fn set_comment(core: Core, id: u64, comment: String) {
+    core.set_comment(id, comment);
 }
 
 #[tauri::command]
@@ -178,6 +190,8 @@ fn main() {
             open_session,
             status,
             set_lan,
+            header_names,
+            set_comment,
             system_proxy_state,
             setup_qr,
             set_system_proxy,

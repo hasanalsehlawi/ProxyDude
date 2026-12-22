@@ -38,6 +38,7 @@ The CA and its key are in `~/Library/Application Support/dev.proxydude.app`. Any
 - Mock responses (fixed status, headers, body) and a Rules screen with one category at a time
 - Connect a device wizard (iPhone/iPad, iOS Simulator, Android, This Mac) with step status, and a Settings screen for the secondary options
 - Body formatting (JSON, XML, HTML, forms), image preview, resizable columns, and a Devices list in the sidebar; Wi-Fi access asks at launch whether to turn on again
+- Proxyman-style column picker (right-click a header): 27 built-in columns plus any request or response header, comments, edit markers, GraphQL operation name
 - View-as selector for bodies (Auto, JSON, XML, HTML, Form, Text, Hex)
 - Sortable columns; bodies up to 16 MB are captured and large JSON/XML open as a paged tree
 - Interactive JSON and XML tree (collapse, expand all, search, copy value or path) with a Pretty toggle

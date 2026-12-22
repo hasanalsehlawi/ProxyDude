@@ -73,29 +73,6 @@ const inSource = (f) => {
 };
 const visible = () => flows.filter((f) => inSource(f) && CHIPS[chip](f));
 
-function row(f) {
-  const url = parseUrl(f.url);
-  const cells = [
-    f.id,
-    badge(f.method, methodColor[f.method] ?? 'purple'),
-    f.status ? badge(f.status, statusColor(f.status)) : badge(f.state, f.state === 'error' ? 'red' : 'gray'),
-    url.host,
-    f.method === 'CONNECT' ? '' : url.pathname + url.search,
-    kind(f.type),
-    size(f.size),
-    duration(f.duration),
-    new Date(f.time).toLocaleTimeString([], { hour12: false }),
-  ];
-  const tr = el(
-    'tr',
-    { className: `${f.state}${f.id === selected ? ' selected' : ''}`, title: f.url, onmousedown: run(() => select(f.id)) },
-    ...cells.map((c) => el('td', {}, c)),
-  );
-  tr.dataset.id = f.id;
-  if (f.color) tr.dataset.color = f.color;
-  return tr;
-}
-
 const favorites = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem('favorites'));
@@ -223,14 +200,72 @@ $('sidefilter').oninput = () => {
   renderSidebar();
 };
 
-const SORTS = [
-  ['id', (f) => f.id], ['method', (f) => f.method], ['status', (f) => f.status ?? 0],
-  ['host', (f) => parseUrl(f.url).host], ['path', (f) => parseUrl(f.url).pathname], ['type', (f) => f.type ?? ''],
-  ['size', (f) => f.size ?? 0], ['duration', (f) => f.duration ?? 0], ['time', (f) => f.time],
+const fmtTime = (t) => new Date(t).toLocaleTimeString([], { hour12: false });
+const ms = (n) => (n == null ? '' : duration(n));
+const STATES = { done: 'Completed', error: 'Failed', pending: 'Pending', paused: 'Paused', tunnel: 'Tunnel' };
+const dotColor = (f) => (f.state === 'error' ? 'red' : f.state === 'paused' ? 'orange' : f.state === 'done'
+  ? (f.status >= 400 ? 'orange' : 'green') : 'gray');
+const bytes = (n) => (n ? size(n) : '');
+
+/** Every column the list can show, in menu order. `sort` gives the sort value. */
+const COLUMN_DEFS = [
+  { id: 'ssl', label: 'SSL', width: 48, cell: (f) => (f.method === 'CONNECT' ? '⇄' : f.url.startsWith('https:') ? '🔒' : ''), sort: (f) => (f.url.startsWith('https:') ? 1 : 0) },
+  { id: 'statusIcon', label: 'Status Icon', width: 56, cell: (f) => el('i', { className: `dot ${dotColor(f)}`, title: STATES[f.state] }), sort: (f) => f.state },
+  { id: 'id', label: 'ID', width: 52, cell: (f) => f.id, sort: (f) => f.id, dim: true },
+  { id: 'url', label: 'URL', width: 360, cell: (f) => f.url, sort: (f) => f.url },
+  { id: 'host', label: 'Host', width: 200, cell: (f) => parseUrl(f.url).host, sort: (f) => parseUrl(f.url).host, cls: 'strong' },
+  { id: 'path', label: 'Path', width: 380, cell: (f) => (f.method === 'CONNECT' ? '' : parseUrl(f.url).pathname), sort: (f) => parseUrl(f.url).pathname, dim: true },
+  { id: 'query', label: 'Query', width: 200, cell: (f) => parseUrl(f.url).search.replace(/^\?/, ''), sort: (f) => parseUrl(f.url).search, dim: true },
+  { id: 'client', label: 'Client', width: 130, cell: (f) => f.app ?? '', sort: (f) => f.app ?? '' },
+  { id: 'method', label: 'Method', width: 84, cell: (f) => badge(f.method, methodColor[f.method] ?? 'purple'), sort: (f) => f.method },
+  { id: 'status', label: 'Status', width: 90, cell: (f) => STATES[f.state] ?? f.state, sort: (f) => f.state },
+  { id: 'code', label: 'Code', width: 74, cell: (f) => (f.status ? badge(f.status, statusColor(f.status)) : badge(f.state, f.state === 'error' ? 'red' : 'gray')), sort: (f) => f.status ?? 0 },
+  { id: 'type', label: 'Type', width: 90, cell: (f) => kind(f.type), sort: (f) => f.type ?? '', dim: true },
+  { id: 'date', label: 'Date', width: 96, cell: (f) => new Date(f.time).toLocaleDateString(), sort: (f) => f.time, dim: true },
+  { id: 'time', label: 'Time', width: 76, cell: (f) => fmtTime(f.time), sort: (f) => f.time, dim: true },
+  { id: 'duration', label: 'Duration', width: 88, cell: (f) => duration(f.duration), sort: (f) => f.duration ?? 0, dim: true },
+  { id: 'complete', label: 'Time Complete', width: 110, cell: (f) => (f.duration == null ? '' : fmtTime(f.time + f.duration)), sort: (f) => f.time + (f.duration ?? 0), dim: true },
+  { id: 'reqTotal', label: 'Request Total Time', width: 130, cell: (f) => ms(f.reqMs), sort: (f) => f.reqMs ?? 0, dim: true },
+  { id: 'resTotal', label: 'Response Total Time', width: 140, cell: (f) => (f.duration == null || f.latency == null ? '' : ms(Math.max(0, f.duration - f.latency))), sort: (f) => (f.duration ?? 0) - (f.latency ?? 0), dim: true },
+  { id: 'latency', label: 'Latency', width: 84, cell: (f) => ms(f.latency), sort: (f) => f.latency ?? 0, dim: true },
+  { id: 'reqSize', label: 'Request Body Size', width: 140, cell: (f) => bytes(f.reqSize), sort: (f) => f.reqSize ?? 0, dim: true },
+  { id: 'resSize', label: 'Response Body Size', width: 150, cell: (f) => bytes(f.resSize), sort: (f) => f.resSize ?? 0, dim: true },
+  { id: 'reqWire', label: 'Request Body Size (Compressed)', width: 200, cell: (f) => bytes(f.reqWire), sort: (f) => f.reqWire ?? 0, dim: true },
+  { id: 'resWire', label: 'Response Body Size (Compressed)', width: 210, cell: (f) => bytes(f.size), sort: (f) => f.size ?? 0, dim: true },
+  { id: 'serverIp', label: 'Server IP Address', width: 140, cell: (f) => f.serverIp ?? '', sort: (f) => f.serverIp ?? '', dim: true },
+  { id: 'edited', label: 'Edited', width: 110, cell: (f) => (f.edits ?? []).join(', '), sort: (f) => (f.edits ?? []).length },
+  { id: 'comment', label: 'Comment', width: 180, cell: (f) => f.comment ?? '', sort: (f) => f.comment ?? '' },
+  { id: 'gql', label: 'Query Name (GraphQL)', width: 160, cell: (f) => f.gql ?? '', sort: (f) => f.gql ?? '' },
 ];
+const DEFAULT_COLUMNS = ['id', 'method', 'code', 'host', 'path', 'type', 'resSize', 'duration', 'time'];
+const HEADER_WIDTH = 150;
+
+const layout = (() => {
+  const saved = stored('cols2', {});
+  const ok = (id) => COLUMN_DEFS.some((d) => d.id === id) || /^(req|res):[\w-]{1,80}$/.test(id);
+  const visible = Array.isArray(saved.visible) ? saved.visible.filter((id) => typeof id === 'string' && ok(id)) : [];
+  const widths = saved.widths && typeof saved.widths === 'object' ? saved.widths : {};
+  return { visible: visible.length ? visible : [...DEFAULT_COLUMNS], widths };
+})();
+const saveLayout = () => localStorage.setItem('cols2', JSON.stringify(layout));
+
+/** A header column shows the value of one request or response header. */
+const headerColumn = (id) => {
+  const [side, name] = [id.slice(0, 3), id.slice(4)];
+  const value = (f) => f.h?.[side]?.[name] ?? '';
+  return { id, label: name, width: HEADER_WIDTH, cell: value, sort: value, dim: true, header: true, side, name };
+};
+const defOf = (id) => COLUMN_DEFS.find((d) => d.id === id) ?? headerColumn(id);
+const columns = () => [
+  ...COLUMN_DEFS.filter((d) => layout.visible.includes(d.id)),
+  ...layout.visible.filter((id) => id.includes(':')).map(headerColumn),
+];
+const widthOf = (c) => layout.widths[c.id] ?? c.width;
+const headerNames = (side) => layout.visible.filter((id) => id.startsWith(`${side}:`)).map((id) => id.slice(4));
+
 let sort = stored('sort', { key: 'id', dir: 'asc' });
 const sorted = () => {
-  const get = SORTS.find(([k]) => k === sort.key)?.[1] ?? SORTS[0][1];
+  const get = (active.find((c) => c.id === sort.key) ?? defOf('id')).sort;
   const sign = sort.dir === 'desc' ? -1 : 1;
   return visible().sort((a, b) => {
     const x = get(a);
@@ -238,6 +273,19 @@ const sorted = () => {
     return sign * (typeof x === 'string' ? x.localeCompare(y) : x - y) || a.id - b.id;
   });
 };
+
+let active = [];
+
+function row(f) {
+  const tr = el(
+    'tr',
+    { className: `${f.state}${f.id === selected ? ' selected' : ''}`, title: f.url, onmousedown: run(() => select(f.id)) },
+    ...active.map((c) => el('td', { className: [c.dim && 'dim', c.cls].filter(Boolean).join(' ') }, c.cell(f))),
+  );
+  tr.dataset.id = f.id;
+  if (f.color) tr.dataset.color = f.color;
+  return tr;
+}
 
 function render() {
   const rows = sorted();
@@ -255,7 +303,7 @@ function render() {
 const stamp = (f) => `${f.id} ${f.state} ${f.status} ${f.size} ${f.messages}`;
 
 async function refresh() {
-  flows = await invoke('list', { query: $('search').value });
+  flows = await invoke('list', { query: $('search').value, reqHeaders: headerNames('req'), resHeaders: headerNames('res') });
   const next = JSON.stringify(flows);
   if (next !== listed) render();
   listed = next;
@@ -989,9 +1037,22 @@ async function rulesView(open = ruleCategory) {
 const COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'];
 let menu = null;
 
+let subMenu = null;
+
 function closeMenu() {
   menu?.remove();
-  menu = null;
+  subMenu?.remove();
+  menu = subMenu = null;
+}
+
+function commentSheet(f) {
+  const c = field('Comment', f.comment ?? '', 4);
+  sheet('Comment', c.node, button('Save', async () => {
+    await invoke('set_comment', { id: f.id, comment: c.input.value });
+    $('sheet').close();
+    await refresh();
+    render();
+  }, { className: 'primary' }));
 }
 
 function copy(text, what) {
@@ -1069,6 +1130,7 @@ function menuItems(f) {
     ['Block This URL', () => addRule('block', urlPattern(f.url)).then(() => notify(`Blocking ${urlPattern(f.url)}`))],
     sep,
     ['color'],
+    [f.comment ? 'Edit Comment…' : 'Add Comment…', () => commentSheet(f)],
     [marked ? 'Unmark for Diff' : (compare ? `Diff with #${compare}` : 'Mark for Diff'), () => {
       if (compare && !marked) return diffView(compare, f.id);
       compare = marked ? null : f.id;
@@ -1111,15 +1173,37 @@ function openMenu(x, y, f, items = menuItems(f)) {
       return el('div', { className: 'menu-colors' }, el('span', { textContent: 'Highlight' }), ...swatches);
     }
     const [label, action, o = {}] = item;
+    if (o.submenu) {
+      const open = (event) => {
+        event.stopPropagation();
+        subMenu?.remove();
+        subMenu = el('div', { className: 'menu sub checks', role: 'menu' }, ...o.submenu.map((sub) =>
+          el('button', {
+            type: 'button', role: 'menuitemcheckbox', textContent: sub[0], className: sub[2]?.checked ? 'checked' : '',
+            onclick: run(async () => {
+              closeMenu();
+              await sub[1]();
+            }),
+          })));
+        if (!o.submenu.length) subMenu.append(el('span', { className: 'placeholder', textContent: 'No headers yet' }));
+        document.body.append(subMenu);
+        const at = event.currentTarget.getBoundingClientRect();
+        const box = subMenu.getBoundingClientRect();
+        const left = at.right + box.width + 4 > window.innerWidth ? at.left - box.width - 2 : at.right + 2;
+        subMenu.style.left = `${Math.max(4, left)}px`;
+        subMenu.style.top = `${Math.max(4, Math.min(at.top, window.innerHeight - box.height - 4))}px`;
+      };
+      return el('button', { type: 'button', role: 'menuitem', textContent: label, className: 'has-sub', onclick: open, onmouseenter: open });
+    }
     return el('button', {
       type: 'button', role: 'menuitem', textContent: label, disabled: !!o.disabled,
-      className: o.danger ? 'danger' : '', onclick: run(async () => {
+      className: [o.danger && 'danger', o.checked && 'checked'].filter(Boolean).join(' '), onclick: run(async () => {
         closeMenu();
         await action();
       }),
     });
   });
-  menu = el('div', { className: 'menu', role: 'menu' }, ...entries);
+  menu = el('div', { className: `menu${items.some((i) => i !== '---' && i[2]?.checked !== undefined) ? ' checks' : ''}`, role: 'menu' }, ...entries);
   document.body.append(menu);
   const { width, height } = menu.getBoundingClientRect();
   menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - width - 4))}px`;
@@ -1140,7 +1224,7 @@ document.addEventListener('contextmenu', (event) => {
   if (!event.target.closest('input, textarea, .content, pre, dialog')) event.preventDefault();
 });
 document.addEventListener('mousedown', (event) => {
-  if (menu && !menu.contains(event.target)) closeMenu();
+  if (menu && !menu.contains(event.target) && !subMenu?.contains(event.target)) closeMenu();
 }, true);
 window.addEventListener('blur', closeMenu);
 window.addEventListener('resize', closeMenu);
@@ -1366,69 +1450,100 @@ async function settings() {
     row('Proxy address', `Listening on 127.0.0.1:${port}.`, null)));
 }
 
-/* Resizable columns */
-
-const COLUMNS = [48, 84, 74, 200, 380, 90, 72, 88, 76];
-let widths = (() => {
-  try {
-    const saved = JSON.parse(localStorage.getItem('columns'));
-    if (Array.isArray(saved) && saved.length === COLUMNS.length && saved.every((n) => Number.isFinite(n))) return saved;
-  } catch {
-    // Use the defaults.
-  }
-  return [...COLUMNS];
-})();
-
-function markSort() {
-  document.querySelectorAll('#list th').forEach((th, i) => {
-    th.classList.toggle('sorted', SORTS[i][0] === sort.key);
-    th.dataset.dir = SORTS[i][0] === sort.key ? sort.dir : '';
-  });
-}
+/* Columns: choose, resize and sort */
 
 function applyColumns() {
   const table = document.querySelector('#list table');
-  table.style.width = `${widths.reduce((a, b) => a + b, 0)}px`;
-  table.querySelectorAll('col').forEach((col, i) => (col.style.width = `${widths[i]}px`));
+  const cols = columns();
+  table.style.width = `${cols.reduce((n, c) => n + widthOf(c), 0)}px`;
+  table.querySelectorAll('col').forEach((col, i) => (col.style.width = `${widthOf(cols[i])}px`));
 }
 
-(() => {
+function buildHead() {
   const table = document.querySelector('#list table');
-  table.prepend(el('colgroup', {}, ...widths.map(() => el('col'))));
-  table.querySelectorAll('th').forEach((th, i) => {
+  const cols = (active = columns());
+  table.querySelector('colgroup')?.remove();
+  table.prepend(el('colgroup', {}, ...cols.map(() => el('col'))));
+  $('head').replaceChildren(...cols.map((c) => {
+    const th = el('th', { textContent: c.label, title: c.label });
+    th.classList.toggle('sorted', c.id === sort.key);
+    th.dataset.dir = c.id === sort.key ? sort.dir : '';
     const grip = el('span', { className: 'grip', title: 'Drag to resize, double-click to reset' });
+    grip.onclick = (e) => e.stopPropagation();
     grip.onpointerdown = (e) => {
       e.preventDefault();
       grip.setPointerCapture(e.pointerId);
       const start = e.clientX;
-      const base = widths[i];
+      const base = widthOf(c);
       grip.onpointermove = (m) => {
-        widths[i] = Math.max(40, base + m.clientX - start);
+        layout.widths[c.id] = Math.max(40, base + m.clientX - start);
         applyColumns();
       };
       grip.onpointerup = () => {
         grip.onpointermove = grip.onpointerup = null;
-        localStorage.setItem('columns', JSON.stringify(widths));
+        saveLayout();
       };
     };
     grip.ondblclick = () => {
-      widths[i] = COLUMNS[i];
-      localStorage.setItem('columns', JSON.stringify(widths));
+      delete layout.widths[c.id];
+      saveLayout();
       applyColumns();
     };
     th.append(grip);
-    grip.onclick = (e) => e.stopPropagation();
     th.onclick = () => {
-      const key = SORTS[i][0];
-      sort = key === sort.key ? { key, dir: sort.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: key === 'time' || key === 'id' ? 'desc' : 'asc' };
+      sort = c.id === sort.key ? { key: c.id, dir: sort.dir === 'asc' ? 'desc' : 'asc' }
+        : { key: c.id, dir: c.id === 'time' || c.id === 'id' ? 'desc' : 'asc' };
       localStorage.setItem('sort', JSON.stringify(sort));
-      markSort();
+      buildHead();
       render();
     };
-  });
-  markSort();
+    return th;
+  }));
   applyColumns();
-})();
+}
+
+const changeColumns = async () => {
+  saveLayout();
+  buildHead();
+  await refresh();
+  render();
+};
+
+async function columnMenu(x, y) {
+  const names = await invoke('header_names').catch(() => ({ req: [], res: [] }));
+  const toggle = (id) => async () => {
+    const at = layout.visible.indexOf(id);
+    if (at >= 0 && layout.visible.length > 1) layout.visible.splice(at, 1);
+    else if (at < 0) layout.visible.push(id);
+    await changeColumns();
+  };
+  const submenu = (side) => [...new Set([...names[side], ...headerNames(side)])].sort()
+    .map((name) => [name, toggle(`${side}:${name}`), { checked: layout.visible.includes(`${side}:${name}`) }]);
+  const entry = (d) => [d.label, toggle(d.id), { checked: layout.visible.includes(d.id) }];
+  const upto = (id) => COLUMN_DEFS.slice(0, COLUMN_DEFS.findIndex((d) => d.id === id) + 1);
+  openMenu(x, y, {}, [
+    ...upto('comment').map(entry),
+    '---',
+    entry(COLUMN_DEFS.find((d) => d.id === 'gql')),
+    '---',
+    ['Request Headers', null, { submenu: submenu('req') }],
+    ['Response Headers', null, { submenu: submenu('res') }],
+    '---',
+    ['Reset all columns', async () => {
+      layout.visible = [...DEFAULT_COLUMNS];
+      layout.widths = {};
+      sort = { key: 'id', dir: 'asc' };
+      localStorage.setItem('sort', JSON.stringify(sort));
+      await changeColumns();
+    }],
+  ]);
+}
+
+document.querySelector('#list thead').addEventListener('contextmenu', run(async (e) => {
+  e.preventDefault();
+  await columnMenu(e.clientX, e.clientY);
+}));
+buildHead();
 
 /* Status indicators */
 

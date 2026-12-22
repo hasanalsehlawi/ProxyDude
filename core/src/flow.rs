@@ -50,6 +50,48 @@ pub struct Flow {
     pub messages: Vec<Message>,
     #[serde(skip_deserializing)]
     pub paused: Option<Paused>,
+    /// Decoded body sizes.
+    pub req_size: usize,
+    pub res_size: usize,
+    /// Milliseconds from the start to the first response byte.
+    pub latency: Option<u64>,
+    /// Milliseconds until the request was handed to the server.
+    pub req_ms: Option<u64>,
+    pub server_ip: Option<String>,
+    /// What changed the request or response: Mock, Map Local, Script...
+    pub edits: Vec<String>,
+    pub comment: String,
+    /// GraphQL operation name.
+    pub gql: Option<String>,
+}
+
+impl Flow {
+    pub fn set_req_body(&mut self, body: Vec<u8>) {
+        let decoded = decode_bytes(&body, &self.req_headers);
+        self.req_size = decoded.as_ref().map_or(body.len(), Vec::len);
+        self.gql = decoded.as_deref().and_then(operation_name);
+        self.req_body = body;
+    }
+
+    pub fn set_res_body(&mut self, body: Vec<u8>) {
+        self.res_size = decode_bytes(&body, &self.res_headers).map_or(body.len(), |b| b.len());
+        self.res_body = body;
+    }
+}
+
+/// The GraphQL operation name of a JSON request body, if it has one.
+fn operation_name(body: &[u8]) -> Option<String> {
+    if body.len() > 256 * 1024 || !body.trim_ascii_start().starts_with(b"{") {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let query = value.get("query")?.as_str()?;
+    if let Some(name) = value.get("operationName").and_then(|n| n.as_str()).filter(|n| !n.is_empty()) {
+        return Some(name.into());
+    }
+    let mut words = query.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty());
+    let kind = words.next()?;
+    matches!(kind, "query" | "mutation" | "subscription").then(|| words.next().map(String::from)).flatten()
 }
 
 /// One WebSocket frame.
@@ -131,4 +173,17 @@ pub fn decode_bytes(body: &[u8], headers: &Headers) -> Option<Vec<u8>> {
         .read_to_end(&mut out)
         .ok()?;
     Some(out)
+}
+
+#[cfg(test)]
+mod operation_tests {
+    use super::operation_name;
+
+    #[test]
+    fn finds_the_graphql_operation() {
+        assert_eq!(operation_name(br#"{"operationName":"GetUser","query":"{ a }"}"#).as_deref(), Some("GetUser"));
+        assert_eq!(operation_name(br#"{"query":"mutation Save($a: Int) { save }"}"#).as_deref(), Some("Save"));
+        assert_eq!(operation_name(br#"{"query":"{ anonymous }"}"#), None);
+        assert_eq!(operation_name(b"not json"), None);
+    }
 }
