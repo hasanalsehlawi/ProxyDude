@@ -374,33 +374,176 @@ function formatMarkup(text) {
 
 const contentType = (headers) => (headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '').toLowerCase();
 
+/* Interactive trees. Everything is built from text nodes. */
+
+const NODE_LIMIT = 5000;
+const countNodes = (v) => (v && typeof v === 'object' ? 1 + Object.values(v).reduce((n, c) => n + countNodes(c), 0) : 1);
+
+/** Text with every occurrence of the search term wrapped in <mark>. */
+function marked(text, q) {
+  if (!q) return [text];
+  const lower = text.toLowerCase();
+  const parts = [];
+  let at = 0;
+  for (let i = lower.indexOf(q); i >= 0; i = lower.indexOf(q, at)) {
+    parts.push(text.slice(at, i), el('mark', { textContent: text.slice(i, i + q.length) }));
+    at = i + q.length;
+  }
+  parts.push(text.slice(at));
+  return parts;
+}
+
+const jsonKind = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
+
+/** A tree node: a caret row that opens a lazily built list of children. */
+function branch(head, build, open) {
+  const wrap = el('div', { className: 'tnode' });
+  const kids = el('div', { className: 'tkids' });
+  let built = false;
+  const set = (on) => {
+    wrap.classList.toggle('open', on);
+    if (on && !built) {
+      built = true;
+      kids.replaceChildren(...build().filter(Boolean));
+    }
+  };
+  head.classList.add('thead');
+  head.prepend(el('i', { className: 'caret' }));
+  head.onclick = () => set(!wrap.classList.contains('open'));
+  wrap.append(head, kids);
+  set(open);
+  return wrap;
+}
+
+function jsonTree(root, q, mode) {
+  const all = mode === 'all' && countNodes(root) <= NODE_LIMIT;
+  const holds = (v, key) => (key !== null && String(key).toLowerCase().includes(q))
+    || (v && typeof v === 'object' ? Object.entries(v).some(([k, c]) => holds(c, k)) : String(v).toLowerCase().includes(q));
+  const menuFor = (e, value, key, path) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openMenu(e.clientX, e.clientY, {}, [
+      ['Copy Value', () => copy(typeof value === 'string' ? value : JSON.stringify(value, null, 2), 'value')],
+      ['Copy Path', () => copy(path, 'path')],
+      ['Copy Key', () => copy(String(key ?? ''), 'key'), { disabled: key === null }],
+    ]);
+  };
+  const node = (key, value, path, depth) => {
+    if (q && !holds(value, key)) return null;
+    const label = key === null ? [] : [el('span', { className: 'key' }, ...marked(typeof key === 'number' ? String(key) : `"${key}"`, q)), ': '];
+    const kind = jsonKind(value);
+    if (kind !== 'object' && kind !== 'array') {
+      const text = JSON.stringify(value);
+      const row = el('div', { className: 'tleaf' }, ...label,
+        el('span', { className: kind === 'string' ? 'string' : kind === 'number' ? 'number' : 'literal' }, ...marked(text, q)));
+      row.oncontextmenu = (e) => menuFor(e, value, key, path);
+      return row;
+    }
+    const entries = kind === 'array' ? value.map((v, i) => [i, v]) : Object.entries(value);
+    const summary = kind === 'array' ? `[ ${entries.length} ]` : `{ ${entries.length} }`;
+    const head = el('div', {}, ...label, el('span', { className: 'dim', textContent: summary }));
+    head.oncontextmenu = (e) => menuFor(e, value, key, path);
+    const child = ([k, v]) => node(k, v, kind === 'array' ? `${path}[${k}]` : /^[A-Za-z_]\w*$/.test(k) ? `${path}.${k}` : `${path}["${k}"]`, depth + 1);
+    return branch(head, () => entries.map(child), q ? true : all || (mode !== 'none' && depth < 2) || depth < 1);
+  };
+  return node(null, root, '$', 0) ?? placeholder('No matches');
+}
+
+function xmlTree(doc, q, mode) {
+  const all = mode === 'all';
+  const own = (n) => [...n.childNodes].filter((c) => c.nodeType === 3 || c.nodeType === 4).map((c) => c.textContent.trim()).filter(Boolean).join(' ');
+  const attrs = (n) => [...n.attributes].map((a) => ` ${a.name}="${a.value}"`).join('');
+  const holds = (n) => `${n.tagName}${attrs(n)} ${own(n)}`.toLowerCase().includes(q) || [...n.children].some(holds);
+  const node = (n, path, depth) => {
+    if (q && !holds(n)) return null;
+    const text = own(n);
+    const tag = (open) => el('span', { className: 'key' }, ...marked(open ? `<${n.tagName}${attrs(n)}>` : `</${n.tagName}>`, q));
+    const menu = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openMenu(e.clientX, e.clientY, {}, [
+        ['Copy Element', () => copy(new XMLSerializer().serializeToString(n), 'element')],
+        ['Copy Text', () => copy(text, 'text'), { disabled: !text }],
+        ['Copy Path', () => copy(path, 'path')],
+      ]);
+    };
+    if (!n.children.length) {
+      const row = el('div', { className: 'tleaf' }, tag(true), el('span', { className: 'string' }, ...marked(text, q)), tag(false));
+      row.oncontextmenu = menu;
+      return row;
+    }
+    const head = el('div', {}, tag(true), el('span', { className: 'dim', textContent: ` ${n.children.length}` }));
+    head.oncontextmenu = menu;
+    const seen = {};
+    return branch(head, () => [...n.children].map((c) => {
+      seen[c.tagName] = (seen[c.tagName] ?? 0) + 1;
+      return node(c, `${path}/${c.tagName}[${seen[c.tagName]}]`, depth + 1);
+    }), q ? true : all || (mode !== 'none' && depth < 2) || depth < 1);
+  };
+  return node(doc.documentElement, `/${doc.documentElement.tagName}`, 0) ?? placeholder('No matches');
+}
+
 function bodyView(body, headers = []) {
   if (body === null) return placeholder('Binary body');
   if (!body) return placeholder('No body');
   const type = contentType(headers);
   let label = 'Text';
-  let view = null;
+  let data = null; // parsed JSON, or an XML document
+  let pretty = null;
   if (body.length < 300_000) {
     if (/json/.test(type) || /^\s*[[{]/.test(body)) {
       try {
-        view = highlight(JSON.stringify(JSON.parse(body), null, 2));
+        data = JSON.parse(body);
+        pretty = highlight(JSON.stringify(data, null, 2));
         label = 'JSON';
       } catch {
-        // Not JSON after all.
+        data = null;
       }
     }
-    if (!view && (/xml|html|svg/.test(type) || /^\s*<[?!a-z]/i.test(body))) {
-      view = el('pre', { textContent: formatMarkup(body) });
+    if (!data && (/xml|html|svg/.test(type) || /^\s*<[?!a-z]/i.test(body))) {
+      pretty = el('pre', { textContent: formatMarkup(body) });
       label = /html/.test(type) ? 'HTML' : 'XML';
+      if (label === 'XML') {
+        const doc = new DOMParser().parseFromString(body, 'application/xml');
+        if (!doc.querySelector('parsererror') && doc.documentElement) data = doc;
+      }
     }
-    if (!view && /x-www-form-urlencoded/.test(type)) {
-      view = pairs([...new URLSearchParams(body)]);
+    if (!pretty && /x-www-form-urlencoded/.test(type)) {
+      pretty = pairs([...new URLSearchParams(body)]);
       label = 'Form';
     }
   }
-  view ??= el('pre', { textContent: body });
-  return el('div', {}, el('div', { className: 'bodybar' }, el('small', { textContent: label }),
-    button('Copy', async () => { await navigator.clipboard.writeText(body); notify('Body copied'); })), view);
+  pretty ??= el('pre', { textContent: body });
+  const box = el('div', { className: 'bodybox' });
+  const state = { tree: localStorage.getItem('bodyMode') !== 'pretty', mode: '', q: '' };
+  const draw = () => {
+    box.replaceChildren(data && state.tree
+      ? el('div', { className: 'tree' }, data.nodeType ? xmlTree(data, state.q, state.mode) : jsonTree(data, state.q, state.mode))
+      : pretty);
+  };
+  const bar = el('div', { className: 'bodybar' }, el('small', { textContent: label }));
+  if (data) {
+    const search = el('input', { type: 'search', placeholder: 'Search', spellcheck: false, className: 'treesearch' });
+    search.oninput = () => {
+      state.q = search.value.trim().toLowerCase();
+      state.mode = '';
+      draw();
+    };
+    const toggle = button(state.tree ? 'Pretty' : 'Tree', () => {
+      state.tree = !state.tree;
+      localStorage.setItem('bodyMode', state.tree ? 'tree' : 'pretty');
+      toggle.textContent = state.tree ? 'Pretty' : 'Tree';
+      for (const x of [search, expand, collapse]) x.hidden = !state.tree;
+      draw();
+    });
+    const expand = button('Expand all', () => { state.mode = 'all'; draw(); });
+    const collapse = button('Collapse all', () => { state.mode = 'none'; draw(); });
+    for (const x of [search, expand, collapse]) x.hidden = !state.tree;
+    bar.append(toggle, expand, collapse, search);
+  }
+  bar.append(button('Copy', async () => { await navigator.clipboard.writeText(body); notify('Body copied'); }));
+  draw();
+  return el('div', {}, bar, box);
 }
 
 const previewView = (src) => el('div', { className: 'previewbox' }, el('img', { className: 'preview', src, alt: 'Preview' }));

@@ -302,3 +302,17 @@ button.section.open .chev-s, .chev.open::before { transform: rotate(90deg); }
 
 /* One font everywhere, form controls included */
 html[data-font="ide"], html[data-font="ide"] * { font-family: var(--mono) !important; font-variant-ligatures: none; }
+
+.bodybar { gap: 6px; flex-wrap: wrap; justify-content: flex-start; }
+.bodybar small { margin-right: auto; }
+.treesearch { width: 140px; }
+.tree { padding: 6px 8px; font: 12px/1.6 var(--mono); user-select: text; overflow-wrap: anywhere; }
+.thead, .tleaf { padding-left: 14px; position: relative; border-radius: 4px; }
+.thead { cursor: pointer; }
+.thead:hover { background: var(--hover); }
+.tleaf { margin-left: 0; }
+.tkids { display: none; margin-left: 14px; border-left: 1px solid var(--line); }
+.tnode.open > .tkids { display: block; }
+.caret { position: absolute; left: 2px; top: 6px; width: 0; height: 0; border-left: 5px solid var(--dim); border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform .1s; }
+.tnode.open > .thead .caret { transform: rotate(90deg); }
+mark { background: color-mix(in srgb, var(--orange) 45%, transparent); color: inherit; border-radius: 2px; }
