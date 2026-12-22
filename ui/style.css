@@ -343,4 +343,4 @@ html:not([data-theme="system"]) body { background: var(--bg); }
 .accentrow input { width: 36px; height: 24px; padding: 0; border: 0; background: none; }
 select { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
 th.over { box-shadow: inset 2px 0 0 var(--accent); }
-th[draggable=true] { -webkit-user-drag: element; }
+th.lifted { opacity: .5; }

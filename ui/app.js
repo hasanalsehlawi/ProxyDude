@@ -1471,7 +1471,7 @@ function applyColumns() {
   table.querySelectorAll('col').forEach((col, i) => (col.style.width = `${widthOf(cols[i])}px`));
 }
 
-let dragging = null;
+let suppressClick = false;
 
 function buildHead() {
   const table = document.querySelector('#list table');
@@ -1504,31 +1504,44 @@ function buildHead() {
       applyColumns();
     };
     th.append(grip);
-    th.draggable = true;
-    th.ondragstart = (e) => {
-      e.dataTransfer.setData('text/plain', c.id);
-      e.dataTransfer.effectAllowed = 'move';
-      dragging = c.id;
-    };
-    th.ondragend = () => {
-      dragging = null;
-      $('head').querySelectorAll('th').forEach((t) => t.classList.remove('over'));
-    };
-    th.ondragover = (e) => {
-      if (!dragging || dragging === c.id) return;
-      e.preventDefault();
-      th.classList.add('over');
-    };
-    th.ondragleave = () => th.classList.remove('over');
-    th.ondrop = (e) => {
-      e.preventDefault();
-      const from = layout.visible.indexOf(dragging);
-      const to = layout.visible.indexOf(c.id);
-      if (from < 0 || to < 0 || from === to) return;
-      layout.visible.splice(to, 0, ...layout.visible.splice(from, 1));
-      changeColumns();
+    th.onpointerdown = (down) => {
+      if (down.button !== 0 || down.target === grip) return;
+      const cells = [...$('head').children];
+      let moving = false;
+      let over = null;
+      const mark = (t) => {
+        over?.classList.remove('over');
+        over = t;
+        over?.classList.add('over');
+      };
+      const at = (x) => cells.find((t) => x >= t.getBoundingClientRect().left && x < t.getBoundingClientRect().right);
+      const move = (e) => {
+        if (!moving && Math.abs(e.clientX - down.clientX) < 6) return;
+        moving = true;
+        th.classList.add('lifted');
+        const target = at(e.clientX);
+        mark(target && target !== th ? target : null);
+      };
+      const up = (e) => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        th.classList.remove('lifted');
+        mark(null);
+        if (!moving) return;
+        suppressClick = true;
+        setTimeout(() => (suppressClick = false));
+        const target = at(e.clientX);
+        const from = layout.visible.indexOf(c.id);
+        const to = target ? cells.indexOf(target) : -1;
+        if (from < 0 || to < 0 || from === to) return;
+        layout.visible.splice(to, 0, ...layout.visible.splice(from, 1));
+        changeColumns();
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
     };
     th.onclick = () => {
+      if (suppressClick) return;
       sort = c.id === sort.key ? { key: c.id, dir: sort.dir === 'asc' ? 'desc' : 'asc' }
         : { key: c.id, dir: c.id === 'time' || c.id === 'id' ? 'desc' : 'asc' };
       localStorage.setItem('sort', JSON.stringify(sort));
