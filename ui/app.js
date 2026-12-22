@@ -1813,22 +1813,32 @@ $('splitter').onpointerdown = (down) => {
 
 render();
 inspector();
+const lanChoice = () => (['on', 'off'].includes(localStorage.getItem('lanChoice')) ? localStorage.getItem('lanChoice') : 'ask');
 run(async () => {
   const { lan, lanRemembered } = await showStatus();
-  if (!lanRemembered || lan) return;
+  if (lan) return;
+  const choice = lanChoice();
+  if (choice === 'on') {
+    await invoke('set_lan', { on: true });
+    await showStatus();
+    return notify('Wi-Fi access is on');
+  }
+  if (choice === 'off' || !lanRemembered) return;
+  const remember = el('input', { type: 'checkbox' });
+  const decide = (on) => async () => {
+    if (remember.checked) localStorage.setItem('lanChoice', on ? 'on' : 'off');
+    await invoke('set_lan', { on });
+    if (on) await showStatus();
+    $('sheet').close();
+  };
   sheet('Turn Wi-Fi access back on?',
     el('p', { className: 'help', textContent: 'Wi-Fi access was on last time. Keep it on so your phone can connect, or leave it off. Anyone on the network could use ProxyDude while it is on.' }),
+    el('label', { className: 'check' }, remember, ' Remember my choice (change it in Settings)'),
     el('div', { className: 'row' },
-      button('Turn on', async () => {
-        await invoke('set_lan', { on: true });
-        await showStatus();
-        $('sheet').close();
-      }, { className: 'primary' }),
-      button('Keep off', async () => {
-        await invoke('set_lan', { on: false });
-        $('sheet').close();
-      })));
+      button('Turn on', decide(true), { className: 'primary' }),
+      button('Keep off', decide(false))));
 })();
+
 const tick = run(refresh);
 (async function poll() {
   await tick();
@@ -1951,6 +1961,12 @@ async function settings() {
     })),
     row('Wi-Fi access', lan ? `Devices can connect to ${lan}:${port}.` : 'Let phones and other devices on your network connect. Off by default.',
       switchFor(!!lan, async (on) => { await toggleLan(on); if (!on) settings(); })),
+    row('Wi-Fi access at launch', 'What to do with Wi-Fi access each time ProxyDude starts.', (() => {
+      const select = el('select', {}, el('option', { value: 'ask', textContent: 'Ask me' }), el('option', { value: 'on', textContent: 'Always turn on' }), el('option', { value: 'off', textContent: 'Always leave off' }));
+      select.value = lanChoice();
+      select.onchange = () => (select.value === 'ask' ? localStorage.removeItem('lanChoice') : localStorage.setItem('lanChoice', select.value));
+      return select;
+    })()),
     el('h3', { textContent: 'Appearance' }),
     row('Font', 'IDE uses a monospace code font; System uses the macOS interface font.', (() => {
       const select = el('select', {}, el('option', { value: 'ide', textContent: 'IDE (monospace)' }), el('option', { value: 'system', textContent: 'System' }));
