@@ -65,8 +65,12 @@ const favMatch = (f) => {
   return favKey(f, kind) === rest.join(':');
 };
 
-const inSource = (f) =>
-  source === 'all' || source === `host:${parseUrl(f.url).hostname}` || source === `app:${f.app}` || source === `device:${f.app}` || (source.startsWith('fav:') && favMatch(f));
+const inSource = (f) => {
+  if (source === 'all') return true;
+  const [base, host] = source.split('\t');
+  if (host !== undefined && parseUrl(f.url).hostname !== host) return false;
+  return base === `host:${parseUrl(f.url).hostname}` || base === `app:${f.app}` || base === `device:${f.app}` || (base.startsWith('fav:') && favMatch(f));
+};
 const visible = () => flows.filter((f) => inSource(f) && CHIPS[chip](f));
 
 function row(f) {
@@ -113,18 +117,38 @@ function toggleFav(kind, value) {
 
 const isDevice = (name) => /^[\d.]+$|:/.test(name ?? '');
 
+const stored = (key, fallback) => {
+  try {
+    const value = JSON.parse(localStorage.getItem(key));
+    return value && typeof value === 'object' ? value : fallback;
+  } catch {
+    return fallback;
+  }
+};
+const collapsed = stored('sideCollapsed', {}); // section title to true
+const opened = stored('sideOpen', {}); // device or app key to open/closed
+const saveSide = () => {
+  localStorage.setItem('sideCollapsed', JSON.stringify(collapsed));
+  localStorage.setItem('sideOpen', JSON.stringify(opened));
+};
+let sideQuery = '';
+
 function renderSidebar() {
   const groups = { host: new Map(), app: new Map(), device: new Map() };
-  const count = (map, key, tunnel) => {
-    const entry = map.get(key) ?? { count: 0, tunnel: true };
+  const note = (map, key, host, tunnel) => {
+    const entry = map.get(key) ?? { count: 0, tunnel: true, hosts: new Map() };
     entry.count++;
     entry.tunnel &&= tunnel;
+    entry.hosts.set(host, (entry.hosts.get(host) ?? 0) + 1);
     map.set(key, entry);
   };
   for (const f of flows) {
-    count(groups.host, parseUrl(f.url).hostname, f.method === 'CONNECT');
-    if (f.app) count(isDevice(f.app) ? groups.device : groups.app, f.app, false);
+    const host = parseUrl(f.url).hostname;
+    note(groups.host, host, host, f.method === 'CONNECT');
+    if (f.app) note(isDevice(f.app) ? groups.device : groups.app, f.app, host, false);
   }
+  const q = sideQuery.trim().toLowerCase();
+  const has = (text) => text.toLowerCase().includes(q);
   const item = (key, label, total, tunnel) => {
     const node = button('', () => {
       source = key;
@@ -134,25 +158,70 @@ function renderSidebar() {
       el('small', { textContent: total }));
     return node;
   };
-  const section = (title, kind) =>
-    groups[kind].size
-      ? [el('h3', { textContent: title }), ...[...groups[kind]].sort(([a], [b]) => a.localeCompare(b))
-          .map(([name, e]) => item(`${kind}:${name}`, name, e.count, e.tunnel))]
-      : [];
-  const favItems = favorites.length
-    ? [el('h3', { textContent: 'Favorites' }), ...favorites.map(({ kind, value }) => {
-        const total = flows.filter((f) => favKey(f, kind) === value).length;
-        const node = item(`fav:${kind}:${value}`, `★ ${value}`, total, false);
-        node.oncontextmenu = (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          openMenu(e.clientX, e.clientY, {}, [['Remove from Favorites', () => toggleFav(kind, value)]]);
-        };
-        return node;
-      })]
+
+  /** A device or app that expands to the domains it connects to. */
+  const parent = (kind, name, e) => {
+    const key = `${kind}:${name}`;
+    const matched = !q || has(name);
+    const children = [...e.hosts].filter(([h]) => matched || has(h)).sort(([a], [b]) => a.localeCompare(b));
+    const open = q ? true : (opened[key] ?? kind === 'device');
+    const chev = button('', () => {
+      opened[key] = !open;
+      saveSide();
+      renderSidebar();
+    }, { className: `chev${open ? ' open' : ''}`, title: open ? 'Collapse' : 'Expand', ariaLabel: `${open ? 'Collapse' : 'Expand'} ${name}` });
+    return el('div', { className: 'group' },
+      el('div', { className: 'parent' }, chev, item(key, name, e.count, false)),
+      open ? el('div', { className: 'children' },
+        ...children.map(([h, n]) => item(`${key}\t${h}`, h, n, false))) : null);
+  };
+
+  const section = (title, kind) => {
+    const entries = [...groups[kind]]
+      .filter(([name, e]) => !q || has(name) || (kind !== 'host' && [...e.hosts.keys()].some(has)))
+      .sort(([a], [b]) => a.localeCompare(b));
+    if (!entries.length) return [];
+    const shut = !q && collapsed[title];
+    const head = button('', () => {
+      collapsed[title] = !shut;
+      saveSide();
+      renderSidebar();
+    }, { className: `section${shut ? '' : ' open'}`, ariaExpanded: String(!shut) });
+    head.append(el('i', { className: 'chev-s' }), el('span', { textContent: title }), el('small', { textContent: entries.length }));
+    return [head, ...(shut ? [] : entries.map(([name, e]) =>
+      kind === 'host' ? item(`host:${name}`, name, e.count, e.tunnel) : parent(kind, name, e)))];
+  };
+
+  const favs = favorites.filter(({ value }) => !q || has(value));
+  const favItems = favs.length
+    ? (() => {
+        const shut = !q && collapsed.Favorites;
+        const head = button('', () => {
+          collapsed.Favorites = !shut;
+          saveSide();
+          renderSidebar();
+        }, { className: `section${shut ? '' : ' open'}`, ariaExpanded: String(!shut) });
+        head.append(el('i', { className: 'chev-s' }), el('span', { textContent: 'Favorites' }), el('small', { textContent: favs.length }));
+        return [head, ...(shut ? [] : favs.map(({ kind, value }) => {
+          const total = flows.filter((f) => favKey(f, kind) === value).length;
+          const node = item(`fav:${kind}:${value}`, `★ ${value}`, total, false);
+          node.oncontextmenu = (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openMenu(e.clientX, e.clientY, {}, [['Remove from Favorites', () => toggleFav(kind, value)]]);
+          };
+          return node;
+        }))];
+      })()
     : [];
-  $('sidebar').replaceChildren(item('all', 'All traffic', flows.length), ...favItems, ...section('Devices', 'device'), ...section('Apps', 'app'), ...section('Domains', 'host'));
+  $('sidebar').replaceChildren(item('all', 'All traffic', flows.length), ...favItems,
+    ...section('Devices', 'device'), ...section('Apps', 'app'), ...section('Domains', 'host'));
 }
+
+$('sidefilter').oninput = () => {
+  sideQuery = $('sidefilter').value;
+  renderSidebar();
+};
 
 function render() {
   const rows = visible();

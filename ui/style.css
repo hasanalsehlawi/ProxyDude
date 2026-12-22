@@ -282,3 +282,23 @@ footer { align-items: center; }
 .composer-res h3 { margin: 0 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--dim); }
 .composer .field textarea { min-height: 90px; }
 .dim { color: var(--dim); }
+
+/* Sidebar */
+#side { width: 232px; flex: none; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+#side #sidebar { width: auto; flex: 1; border-right: 0; }
+#sidefilter { margin: 8px 8px 0; }
+button.section { display: flex; align-items: center; gap: 6px; width: 100%; margin: 12px 0 2px; padding: 2px 8px; border: 0; background: none; box-shadow: none; color: var(--dim); font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .6px; text-align: left; }
+button.section span { flex: 1; }
+button.section small { font-weight: 400; }
+.chev-s, .chev::before { display: inline-block; width: 0; height: 0; border-left: 5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform .12s; }
+button.section.open .chev-s, .chev.open::before { transform: rotate(90deg); }
+.parent { display: flex; align-items: center; }
+.parent .source { flex: 1; min-width: 0; }
+.chev { flex: none; width: 18px; height: 22px; display: grid; place-items: center; padding: 0; border: 0; background: none; box-shadow: none; color: var(--dim); }
+.chev::before { content: ""; }
+.children { margin-left: 22px; border-left: 1px solid var(--line); }
+.children .source { font-size: 11px; color: var(--dim); }
+.children .source.active { color: var(--accent); }
+
+/* One font everywhere, form controls included */
+html[data-font="ide"], html[data-font="ide"] * { font-family: var(--mono) !important; font-variant-ligatures: none; }
