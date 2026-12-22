@@ -43,6 +43,7 @@ The CA and its key are in `~/Library/Application Support/dev.proxydude.app`. Any
 - Open Charles (.chlz, .chlsj) and Proxyman (.proxymanlogv2) sessions via Open, drag-and-drop or double-click
 - Drag column headers to reorder them (saved)
 - Android one-click setup over adb (USB or wireless debugging): sets the proxy through adb reverse and copies the certificate; installing it still needs a tap on the phone
+- Multi-select requests (drag, shift-click, cmd-click, cmd-A) to export, copy URLs, favorite, highlight or delete together
 - View-as selector for bodies (Auto, JSON, XML, HTML, Form, Text, Hex)
 - Sortable columns; bodies up to 16 MB are captured and large JSON/XML open as a paged tree
 - Interactive JSON and XML tree (collapse, expand all, search, copy value or path) with a Pretty toggle

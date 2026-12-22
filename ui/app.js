@@ -4,6 +4,9 @@ const { invoke } = window.__TAURI__.core;
 const $ = (id) => document.getElementById(id);
 let flows = [];
 let selected = null;
+/** Ids chosen with drag, shift-click or cmd-click; `selected` is the one shown in the inspector. */
+let picked = new Set();
+let anchor = null;
 let detail = null;
 let source = 'all'; // 'all', 'host:…' or 'app:…'
 let compare = null; // request picked for a diff
@@ -276,7 +279,7 @@ let active = [];
 function row(f) {
   const tr = el(
     'tr',
-    { className: `${f.state}${f.id === selected ? ' selected' : ''}`, title: f.url, onmousedown: run(() => select(f.id)) },
+    { className: `${f.state}${f.id === selected ? ' selected' : ''}${picked.has(f.id) ? ' picked' : ''}`, title: f.url, onpointerdown: (e) => pick(e, f.id) },
     ...active.map((c) => el('td', { className: [c.dim && 'dim', c.cls].filter(Boolean).join(' ') }, c.cell(f))),
   );
   tr.dataset.id = f.id;
@@ -284,11 +287,57 @@ function row(f) {
   return tr;
 }
 
+const paint = () => {
+  for (const tr of $('flows').children) tr.classList.toggle('picked', picked.has(Number(tr.dataset.id)));
+  $('count').textContent = picked.size > 1 ? `${picked.size} selected` : `${sorted().length} of ${flows.length} requests`;
+};
+
+const rangeIds = (from, to) => {
+  const ids = sorted().map((f) => f.id);
+  const [a, b] = [ids.indexOf(from), ids.indexOf(to)];
+  return a < 0 || b < 0 ? [to] : ids.slice(Math.min(a, b), Math.max(a, b) + 1);
+};
+
+/** Click, shift-click, cmd-click, or press and drag across rows. */
+function pick(down, id) {
+  if (down.button !== 0) return;
+  if (down.metaKey || down.ctrlKey) {
+    if (!picked.delete(id)) picked.add(id);
+    anchor = id;
+    paint();
+    if (picked.has(id)) run(() => select(id))();
+    return;
+  }
+  const base = down.shiftKey && anchor !== null ? anchor : id;
+  if (!down.shiftKey || anchor === null) anchor = id;
+  picked = new Set(rangeIds(base, id));
+  paint();
+  if (!down.shiftKey) run(() => select(id))();
+  const list = $('list');
+  const move = (e) => {
+    const box = list.getBoundingClientRect();
+    if (e.clientY < box.top + 24) list.scrollTop -= 16;
+    else if (e.clientY > box.bottom - 24) list.scrollTop += 16;
+    const over = document.elementFromPoint(e.clientX, Math.min(Math.max(e.clientY, box.top + 1), box.bottom - 1))?.closest('#flows tr');
+    if (!over) return;
+    picked = new Set(rangeIds(base, Number(over.dataset.id)));
+    paint();
+  };
+  const up = () => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+}
+
 function render() {
   const rows = sorted();
   $('flows').replaceChildren(...rows.map(row));
   $('empty').style.display = rows.length ? 'none' : 'flex';
-  $('count').textContent = `${rows.length} of ${flows.length} requests`;
+  const alive = new Set(flows.map((f) => f.id));
+  picked = new Set([...picked].filter((id) => alive.has(id)));
+  paint();
   renderSidebar();
   $('chips').replaceChildren(...Object.keys(CHIPS).map((name) =>
     button(name, () => {
@@ -756,7 +805,9 @@ function inspector() {
 
 async function select(id) {
   selected = id;
+  if (!picked.has(id)) picked = new Set([id]);
   for (const tr of $('flows').children) tr.classList.toggle('selected', Number(tr.dataset.id) === id);
+  paint();
   const f = await invoke('detail', { id });
   if (selected !== id) return;
   detail = f;
@@ -1091,6 +1142,32 @@ function remoteSheet(f) {
   sheet('Map remote', el('p', { className: 'help', textContent: `Send requests to ${u?.host ?? 'this host'} somewhere else.` }), form);
 }
 
+function multiMenu() {
+  const chosen = visible().filter((x) => picked.has(x.id));
+  const ids = chosen.map((x) => x.id);
+  const n = ids.length;
+  const reqs = chosen.filter((x) => x.method !== 'CONNECT');
+  return [
+    [`Export ${n} Requests (HAR or session)…`, () => invoke('export_flows', { ids })],
+    [`Copy ${n} URLs`, () => copy(reqs.map((x) => x.url).join('\n'), 'URLs'), { disabled: !reqs.length }],
+    [`Add ${reqs.length} to Favorites`, () => {
+      for (const x of reqs) if (!isFav('req', reqKey(x))) favorites.push({ kind: 'req', value: reqKey(x) });
+      localStorage.setItem('favorites', JSON.stringify(favorites));
+      render();
+    }, { disabled: !reqs.length }],
+    '---',
+    ['color'],
+    '---',
+    [`Delete ${n} Requests`, async () => {
+      for (const id of ids) await invoke('delete_flow', { id });
+      picked = new Set();
+      selected = detail = null;
+      inspector();
+      await refresh();
+    }, { danger: true }],
+  ];
+}
+
 function menuItems(f) {
   const url = parseUrl(f.url);
   const connect = f.method === 'CONNECT';
@@ -1155,7 +1232,7 @@ function openMenu(x, y, f, items = menuItems(f)) {
         type: 'button', className: `swatch ${c}${f.color === c ? ' on' : ''}`, title: `Highlight ${c}`, ariaLabel: `Highlight ${c}`,
         onclick: run(async () => {
           closeMenu();
-          await invoke('set_color', { id: f.id, color: c });
+          for (const id of f.ids ?? [f.id]) await invoke('set_color', { id, color: c });
           await refresh();
         }),
       }));
@@ -1163,7 +1240,7 @@ function openMenu(x, y, f, items = menuItems(f)) {
         type: 'button', className: 'swatch none', title: 'Remove highlight', ariaLabel: 'Remove highlight', textContent: '✕',
         onclick: run(async () => {
           closeMenu();
-          await invoke('set_color', { id: f.id, color: null });
+          for (const id of f.ids ?? [f.id]) await invoke('set_color', { id, color: null });
           await refresh();
         }),
       }));
@@ -1213,7 +1290,11 @@ $('flows').addEventListener('contextmenu', run(async (event) => {
   if (!tr) return;
   event.preventDefault();
   const { clientX, clientY } = event;
-  await select(Number(tr.dataset.id));
+  const id = Number(tr.dataset.id);
+  if (picked.size > 1 && picked.has(id)) return openMenu(clientX, clientY, { ids: [...picked] }, multiMenu());
+  picked = new Set([id]);
+  paint();
+  await select(id);
   openMenu(clientX, clientY, detail);
 }));
 // Keep the native menu where people copy text or edit fields.
@@ -1280,6 +1361,11 @@ document.onkeydown = run(async (e) => {
     return e.preventDefault();
   }
   if ($('sheet').open) return;
+  if (e.metaKey && e.key === 'a' && !e.target.closest('input, textarea, .content, pre')) {
+    e.preventDefault();
+    picked = new Set(visible().map((f) => f.id));
+    return paint();
+  }
   const command = { k: clear, n: () => composer(), s: () => $('save').click(), f: () => $('search').focus() }[e.key];
   if (e.metaKey && command) {
     e.preventDefault();
