@@ -1560,7 +1560,6 @@ async function showStatus() {
 
 $('clear').onclick = run(clear);
 $('compose').onclick = run(() => composer());
-$('save').onclick = run(() => invoke('save_session'));
 $('address').onclick = run(() => wizard());
 $('settings').onclick = run(() => settings());
 window.__menu = run((id) => {
