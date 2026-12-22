@@ -276,6 +276,62 @@ const sorted = () => {
 
 let active = [];
 
+/** Highlight rules: a wildcard (`*` matches anything) or regex pattern plus a colour; first match wins. */
+let highlights = stored('highlights', []);
+if (!Array.isArray(highlights)) highlights = [];
+const saveHighlights = () => {
+  localStorage.setItem('highlights', JSON.stringify(highlights));
+  render();
+};
+const matchers = new Map();
+const noScheme = (text) => text.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+function matcher(rule) {
+  const key = `${rule.regex ? 'r' : 'w'}${rule.pattern}`;
+  if (!matchers.has(key)) {
+    let re = null;
+    try {
+      re = rule.regex ? new RegExp(rule.pattern, 'i')
+        : new RegExp(noScheme(rule.pattern).split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*'), 'i');
+    } catch { /* an invalid pattern matches nothing */ }
+    matchers.set(key, re);
+  }
+  return matchers.get(key);
+}
+const ruleColor = (f) => highlights.find((r) => matcher(r)?.test(r.regex ? f.url : noScheme(f.url)))?.color;
+
+function highlightForm(initial, done) {
+  let color = 'yellow';
+  const pattern = field('URL pattern. Use * for any part, e.g. api/*/orders', initial);
+  const regex = el('input', { type: 'checkbox' });
+  const picks = COLORS.map((c) => button('', () => {
+    color = c;
+    picks.forEach((b) => b.classList.toggle('on', b.title === c));
+  }, { className: `swatch ${c}${c === color ? ' on' : ''}`, title: c }));
+  const error = el('div', { className: 'error' });
+  return el('div', {}, pattern.node,
+    el('label', { className: 'field check' }, regex, ' Regular expression'),
+    el('div', { className: 'menu-colors' }, ...picks), error,
+    button('Add highlight', () => {
+      const text = pattern.input.value.trim();
+      try {
+        if (!text) throw new Error('Enter a pattern');
+        if (regex.checked) new RegExp(text);
+      } catch (e) {
+        error.textContent = e.message;
+        return;
+      }
+      highlights.push({ pattern: text, regex: regex.checked, color });
+      saveHighlights();
+      done();
+    }, { className: 'primary' }));
+}
+
+function highlightSheet(f) {
+  const u = parseUrl(f.url);
+  sheet('Highlight all matching', el('p', { className: 'help', textContent: 'Every request, now and later, whose URL matches is highlighted. Replace a part of the path with * to match all of them.' }),
+    highlightForm(`${u.host}${u.pathname}`, () => $('sheet').close()));
+}
+
 function row(f) {
   const tr = el(
     'tr',
@@ -283,7 +339,8 @@ function row(f) {
     ...active.map((c) => el('td', { className: [c.dim && 'dim', c.cls].filter(Boolean).join(' ') }, c.cell(f))),
   );
   tr.dataset.id = f.id;
-  if (f.color) tr.dataset.color = f.color;
+  const color = f.color || ruleColor(f);
+  if (color) tr.dataset.color = color;
   return tr;
 }
 
@@ -935,6 +992,10 @@ async function addRule(key, item) {
 const PATTERN = ['pattern', 'URL pattern', 'https://api.example.com/v1/*'];
 const CATEGORIES = [
   {
+    id: 'highlight', title: 'Highlight', local: true,
+    help: 'Colour every request whose URL matches a pattern, such as api/*/orders. Applies to past and new requests.',
+  },
+  {
     id: 'ssl', title: 'SSL Proxying', key: 'sslHosts', plain: true,
     help: 'Hosts whose HTTPS traffic is decrypted. All other HTTPS traffic is tunnelled untouched.',
     fields: [['value', 'Host', '*.example.com']],
@@ -1041,7 +1102,7 @@ async function rulesView(open = ruleCategory) {
       error.textContent = err.message ?? err; // the footer is behind the sheet
     }
   };
-  const count = (c) => (c.key ? rules[c.key].length : (rules.upstream ? 1 : 0) + (rules.socksPort ? 1 : 0));
+  const count = (c) => (c.local ? highlights.length : c.key ? rules[c.key].length : (rules.upstream ? 1 : 0) + (rules.socksPort ? 1 : 0));
   const category = CATEGORIES.find((c) => c.id === open);
 
   const nav = el('nav', { className: 'rules-nav', 'aria-label': 'Rule types' }, ...CATEGORIES.map((c) =>
@@ -1053,7 +1114,22 @@ async function rulesView(open = ruleCategory) {
   });
 
   let body;
-  if (category.key) {
+  if (category.local) {
+    body = [
+      highlights.length
+        ? el('div', { className: 'rule-list' }, ...highlights.map((r, index) =>
+          el('div', { className: 'rule' }, el('span', { className: `swatch ${r.color} on`, style: 'pointer-events:none' }),
+            el('span', { textContent: `${r.pattern}${r.regex ? '  (regex)' : ''}` }),
+            button('Remove', () => {
+              highlights.splice(index, 1);
+              saveHighlights();
+              rulesView();
+            }))))
+        : el('p', { className: 'none', textContent: 'No highlights yet.' }),
+      el('h3', { textContent: 'Add a highlight' }),
+      highlightForm('', () => rulesView()),
+    ];
+  } else if (category.key) {
     const list = rules[category.key];
     const label = (r) => (typeof r === 'string' ? r : category.describe(r));
     body = [
@@ -1197,6 +1273,7 @@ function menuItems(f) {
     ['Edit & Repeat…', () => composer({ method: f.method, url: f.url, headers: f.reqHeaders, body: f.reqBody, response: f })],
     ['Copy as Code…', () => codeView(f)],
     sep,
+    ['Highlight All Matching…', () => highlightSheet(f)],
     ['Mock This Endpoint…', () => mockSheet(f)],
     ['Map Remote…', () => remoteSheet(f)],
     ['Set Breakpoint', () => addRule('breakpoints', { pattern: urlPattern(f.url), request: true, response: true })

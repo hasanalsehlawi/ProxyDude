@@ -344,3 +344,5 @@ html:not([data-theme="system"]) body { background: var(--bg); }
 select { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
 th.over { box-shadow: inset 2px 0 0 var(--accent); }
 th.lifted { opacity: .5; }
+.field.check { flex-direction: row; align-items: center; gap: 6px; }
+.rule .swatch { flex: none; }
