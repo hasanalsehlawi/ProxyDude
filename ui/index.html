@@ -8,7 +8,7 @@
 </head>
 <body>
   <header data-tauri-drag-region>
-    <div class="brand" data-tauri-drag-region><i id="dot"></i><strong data-tauri-drag-region>ProxyDude</strong><code id="address" data-tauri-drag-region></code></div>
+    <div class="brand" data-tauri-drag-region><svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8B6CFF"/><stop offset="1" stop-color="#1E3A8A"/></linearGradient></defs><rect width="24" height="24" rx="6" fill="url(#lg)" stroke="none"/><g fill="none" stroke="#fff" stroke-width="1.6"><circle cx="12" cy="12" r="4.2"/><path d="M5.5 9.5h1.5M5.5 12h1.5M5.5 14.5h1.5" opacity=".6"/><path d="M17.5 12h1.5m-.9-1.2.9 1.2-.9 1.2" stroke="#5EEAD4"/></g><circle cx="12" cy="12" r="1.2" fill="#fff" stroke="none"/></svg><i id="dot" title="Proxy is running"></i><strong data-tauri-drag-region>ProxyDude</strong><code id="address" data-tauri-drag-region></code></div>
     <div class="tools">
       <button id="clear" class="tool" title="Clear (⌘K)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg><span>Clear</span></button>
       <button id="compose" class="tool" title="Compose a request (⌘N)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L20 8l-4-4L4 16zM14 6l4 4"/></svg><span>Compose</span></button>
@@ -25,14 +25,14 @@
     <main>
       <div class="filters">
         <div id="chips" role="tablist"></div>
-        <input id="search" type="search" placeholder="Filter URL, headers, body (⌘F)" aria-label="Filter">
+        <label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg><input id="search" type="search" placeholder="Filter URL, headers, body (⌘F)" aria-label="Filter"></label>
       </div>
       <section id="list">
         <table>
           <thead><tr><th>#</th><th>Method</th><th>Status</th><th>Host</th><th>Path</th><th>Type</th><th>Size</th><th>Duration</th><th>Time</th></tr></thead>
           <tbody id="flows"></tbody>
         </table>
-        <div id="empty"><strong>No traffic yet</strong><span>Turn on System proxy, or point a client at the address above.</span></div>
+        <div id="empty"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M2 12h3M19 12h3M12 2v3M12 19v3"/></svg><strong>No traffic yet</strong><span>Turn on System proxy, or point a client at the address above.</span></div>
       </section>
       <div id="splitter" role="separator" aria-orientation="horizontal"></div>
       <section id="inspector"></section>
