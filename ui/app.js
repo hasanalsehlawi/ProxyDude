@@ -34,6 +34,7 @@ const run = (action) => async (...args) => {
     $('error').textContent = '';
   } catch (err) {
     $('error').textContent = err.message ?? err;
+    notify(`Failed: ${err.message ?? err}`);
   }
 };
 
@@ -851,7 +852,7 @@ function inspector() {
       f.status && badge(f.status, statusColor(f.status)),
       el('span', { className: 'url', textContent: f.url, title: f.url }),
       connect && button(`Enable SSL proxying for ${url.hostname}`, () => enableSsl(url.hostname), { className: 'primary' }),
-      !connect && button('Repeat', () => invoke('repeat', { id: f.id }).then(refresh)),
+      !connect && button('Repeat', () => repeatIds([f.id])),
       !connect && button('Code', () => codeView(f)),
       !connect && (compare && compare !== f.id
         ? button(`Diff with #${compare}`, () => diffView(compare, f.id))
@@ -975,6 +976,11 @@ function composer({ method = 'GET', url = '', headers = [], body = '', response 
           method: m.input.value, url: u.input.value, headers: parseHeaders(h.input.value), body: b.input.value,
         });
         await refresh();
+        if (id) {
+          picked = new Set([id]);
+          selected = id;
+          paint();
+        }
         if (!id) return out.replaceChildren(placeholder('Sent. This request is not recorded.'));
         for (let i = 0; i < 100 && $('sheet').open; i++) {
           const f = await invoke('detail', { id });
@@ -1227,6 +1233,19 @@ function remoteSheet(f) {
   sheet('Map remote', el('p', { className: 'help', textContent: `Send requests to ${u?.host ?? 'this host'} somewhere else.` }), form);
 }
 
+/** Repeats requests and jumps to the first new one so the result is visible. */
+async function repeatIds(ids) {
+  let first = 0;
+  for (const id of ids) first ||= await invoke('repeat', { id });
+  await refresh();
+  if (first) {
+    picked = new Set([first]);
+    await select(first);
+    $('flows').querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
+  }
+  notify(ids.length > 1 ? `Repeated ${ids.length} requests` : 'Request repeated');
+}
+
 const chosen = () => sorted().filter((f) => picked.has(f.id));
 const details = (ids) => Promise.all(ids.slice(0, 300).map((id) => invoke('detail', { id })));
 const cellText = (c, f) => {
@@ -1257,10 +1276,7 @@ const copyUrls = () => {
   const rows = chosen().filter((f) => f.method !== 'CONNECT');
   if (rows.length) copy(rows.map((f) => f.url).join('\n'), rows.length > 1 ? `${rows.length} URLs` : 'URL');
 };
-const repeatChosen = async () => {
-  for (const f of chosen()) await invoke('repeat', { id: f.id });
-  await refresh();
-};
+const repeatChosen = () => repeatIds(chosen().filter((f) => f.method !== 'CONNECT').map((f) => f.id));
 const exportChosen = (session) => invoke('export_flows', { ids: chosen().map((f) => f.id), session });
 const commentChosen = () => {
   const rows = chosen();
@@ -1372,7 +1388,7 @@ function menuItems(f) {
     ['Copy Request Body', () => copy(f.reqBody ?? '', 'request body'), { disabled: !f.reqBody }],
     ['Copy Response Body', () => copy(f.resBody ?? '', 'response body'), { disabled: !f.resBody }],
     sep,
-    ['Repeat', () => invoke('repeat', { id: f.id }).then(refresh)],
+    ['Repeat', () => repeatIds([f.id])],
     ['Edit & Repeat…', () => composer({ method: f.method, url: f.url, headers: f.reqHeaders, body: f.reqBody, response: f })],
     ['Copy as Code…', () => codeView(f)],
     sep,

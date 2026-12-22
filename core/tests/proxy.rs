@@ -88,6 +88,18 @@ async fn wait(engine: &Engine, state: &str) -> Value {
     panic!("no flow reached {state}: {:?}", engine.list(""));
 }
 
+/// The newest flow matching `query`, once there are `count` of them and it has finished.
+async fn wait_for(engine: &Engine, query: &str, count: usize) -> Value {
+    for _ in 0..300 {
+        let list = engine.list(query);
+        if list.len() >= count && let Some(f) = list.last().filter(|f| f["state"] != "pending") {
+            return engine.detail(f["id"].as_u64().unwrap()).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no result for {query}: {:?}", engine.list(query));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn proxy_end_to_end() {
     let dir = std::env::temp_dir().join(format!("proxydude-test-{}", std::process::id()));
@@ -192,6 +204,20 @@ async fn proxy_end_to_end() {
         wait(&engine, "done").await["url"],
         format!("https://localhost:{secure}/tls")
     );
+
+    // Repeating a decrypted HTTPS flow, and composing an HTTPS request, both reach the server.
+    let tls_id = engine.list("/tls")[0]["id"].as_u64().unwrap();
+    assert_ne!(engine.repeat(tls_id).await.unwrap(), 0);
+    let repeated = wait_for(&engine, "/tls", 2).await;
+    assert_eq!(repeated["status"], 200, "{repeated}");
+    assert!(repeated["resBody"].as_str().unwrap().ends_with("GET /tls "), "{repeated}");
+    let composed = engine
+        .compose("GET", &format!("https://localhost:{secure}/composed"), vec![], String::new())
+        .await
+        .unwrap();
+    assert_ne!(composed, 0);
+    let composed = wait_for(&engine, "/composed", 1).await;
+    assert_eq!(composed["status"], 200, "{composed}");
 
     // A response breakpoint can rewrite status and body.
     let url = format!("http://127.0.0.1:{plain}/stop");
@@ -377,7 +403,7 @@ async fn traffic_rules_and_extra_listeners() {
 
     // Repeat resends the original bytes.
     let id = engine.list("/script")[0]["id"].as_u64().unwrap();
-    engine.repeat(id).unwrap();
+    assert_ne!(engine.repeat(id).await.unwrap(), 0);
     while engine.list("/script").len() < 2 {
         tokio::task::yield_now().await;
     }

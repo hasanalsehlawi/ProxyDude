@@ -495,7 +495,7 @@ impl Engine {
         method: &str,
         url: &str,
         headers: Headers,
-        body: String,
+        body: impl Into<Body>,
     ) -> Result<u64, String> {
         let request = Self::build(method, url, headers, body.into())?;
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -508,12 +508,13 @@ impl Engine {
     }
 
     /// Sends a recorded request again, byte for byte.
-    pub fn repeat(&self, id: u64) -> Result<(), String> {
+    /// Returns the id of the new request (0 when it is not recorded).
+    pub async fn repeat(&self, id: u64) -> Result<u64, String> {
         let f = self.shared.store.get(id).ok_or("not found")?;
         if f.req_body.len() >= flow::BODY_LIMIT {
             return Err("the request body was too large to keep, so it cannot be repeated".into());
         }
-        self.send(&f.method, &f.url, f.req_headers, f.req_body)
+        self.compose(&f.method, &f.url, f.req_headers, f.req_body).await
     }
 
     /// Installs the root CA in the booted iOS Simulator.

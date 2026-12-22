@@ -136,8 +136,8 @@ fn delete_flow(core: Core, id: u64) {
 }
 
 #[tauri::command]
-async fn repeat(core: Core<'_>, id: u64) -> Result<(), String> {
-    core.repeat(id)
+async fn repeat(core: Core<'_>, id: u64) -> Result<u64, String> {
+    core.repeat(id).await
 }
 
 #[tauri::command]
