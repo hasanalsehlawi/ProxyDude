@@ -95,6 +95,12 @@ impl Store {
             .collect()
     }
 
+    pub fn delete(&self, id: u64) {
+        self.lock()
+            .flows
+            .retain(|f| f.id != id || f.state == State::Paused);
+    }
+
     pub fn clear(&self) {
         self.lock().flows.retain(|f| f.state == State::Paused);
     }

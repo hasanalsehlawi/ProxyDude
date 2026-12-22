@@ -67,7 +67,7 @@ async fn save_session(app: AppHandle, core: Core<'_>) -> Result<(), String> {
         .set_file_name("session.proxydude")
         .blocking_save_file()
     {
-        Some(path) => core.export(&path.into_path().map_err(|e| e.to_string())?),
+        Some(path) => core.export(&path.into_path().map_err(|e| e.to_string())?, None),
         None => Ok(()),
     }
 }
@@ -82,6 +82,44 @@ async fn open_session(app: AppHandle, core: Core<'_>) -> Result<(), String> {
         Some(path) => core.import(&path.into_path().map_err(|e| e.to_string())?),
         None => Ok(()),
     }
+}
+
+#[tauri::command]
+async fn export_flows(app: AppHandle, core: Core<'_>, ids: Vec<u64>) -> Result<(), String> {
+    let dialog = app
+        .dialog()
+        .file()
+        .add_filter("HAR", &["har"])
+        .add_filter("ProxyDude session", &["proxydude"]);
+    match dialog.set_file_name("requests.har").blocking_save_file() {
+        Some(path) => core.export(&path.into_path().map_err(|e| e.to_string())?, Some(&ids)),
+        None => Ok(()),
+    }
+}
+
+#[tauri::command]
+async fn save_body(app: AppHandle, core: Core<'_>, id: u64, response: bool) -> Result<(), String> {
+    let bytes = core.body(id, response)?;
+    match app
+        .dialog()
+        .file()
+        .set_file_name("body")
+        .blocking_save_file()
+    {
+        Some(path) => std::fs::write(path.into_path().map_err(|e| e.to_string())?, bytes)
+            .map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
+}
+
+#[tauri::command]
+fn set_color(core: Core, id: u64, color: Option<String>) -> Result<(), String> {
+    core.set_color(id, color)
+}
+
+#[tauri::command]
+fn delete_flow(core: Core, id: u64) {
+    core.delete(id);
 }
 
 #[tauri::command]
@@ -126,7 +164,11 @@ fn main() {
             set_system_proxy,
             trust_ca,
             repeat,
-            trust_simulator
+            trust_simulator,
+            export_flows,
+            save_body,
+            set_color,
+            delete_flow
         ])
         .setup(|app| {
             let dir = app.path().app_data_dir()?;

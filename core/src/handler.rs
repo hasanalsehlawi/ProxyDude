@@ -476,6 +476,20 @@ impl Handler {
         self.sent = (parts.method.to_string(), parts.uri.to_string());
 
         let url = parts.uri.to_string();
+        if let Some(mock) = rules.mocks.iter().find(|m| matches(&m.pattern, &url)) {
+            let sent = read_all(body).await?;
+            store.update(id, |f| f.req_body = sent);
+            let mut headers = to_map(&mock.headers)?;
+            for name in [CONTENT_LENGTH, TRANSFER_ENCODING, CONTENT_ENCODING] {
+                headers.remove(name);
+            }
+            headers.insert(CONTENT_LENGTH, HeaderValue::from(mock.body.len()));
+            let mut response = Response::new(Body::from(mock.body.clone()));
+            *response.status_mut() =
+                StatusCode::from_u16(mock.status).map_err(|_| "invalid mock status")?;
+            *response.headers_mut() = headers;
+            return Ok(self.response(response).await.into());
+        }
         if let Some(rule) = rules.map_local.iter().find(|r| matches(&r.pattern, &url)) {
             let sent = read_all(body).await?;
             store.update(id, |f| f.req_body = sent);

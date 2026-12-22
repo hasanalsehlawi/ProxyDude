@@ -44,6 +44,8 @@ pub struct Flow {
     pub state: State,
     /// Name of the local process that made the request.
     pub app: Option<String>,
+    /// Highlight colour chosen by the user.
+    pub color: Option<String>,
     pub error: Option<String>,
     pub messages: Vec<Message>,
     #[serde(skip_deserializing)]
@@ -104,10 +106,17 @@ pub fn header<'a>(headers: &'a Headers, name: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
+pub const COLORS: [&str; 6] = ["red", "orange", "yellow", "green", "blue", "purple"];
+
 /// Body as text (decompressed), or `None` when it is binary.
 pub fn decode_body(body: &[u8], headers: &Headers) -> Option<String> {
+    String::from_utf8(decode_bytes(body, headers)?).ok()
+}
+
+/// Body with its content encoding removed.
+pub fn decode_bytes(body: &[u8], headers: &Headers) -> Option<Vec<u8>> {
     if body.is_empty() {
-        return Some(String::new());
+        return Some(Vec::new());
     }
     let reader: Box<dyn Read + '_> = match header(headers, "content-encoding") {
         Some("gzip") => Box::new(flate2::read::GzDecoder::new(body)),
@@ -121,5 +130,5 @@ pub fn decode_body(body: &[u8], headers: &Headers) -> Option<String> {
         .take(BODY_LIMIT as u64 * 4)
         .read_to_end(&mut out)
         .ok()?;
-    String::from_utf8(out).ok()
+    Some(out)
 }

@@ -19,7 +19,7 @@ use hudsucker::{
     Body, Proxy, RequestOrResponse,
     hyper::{
         Method, Request, Response, Uri,
-        header::{CONTENT_LENGTH, TRANSFER_ENCODING},
+        header::{CONTENT_LENGTH, HeaderName, HeaderValue, TRANSFER_ENCODING},
     },
     rustls::{ClientConfig, RootCertStore, crypto::aws_lc_rs, pki_types::CertificateDer},
     tokio_tungstenite::Connector,
@@ -83,7 +83,7 @@ pub struct Engine {
 
 fn summary(f: &Flow) -> Value {
     json!({ "id": f.id, "time": f.time, "method": f.method, "url": f.url, "status": f.status,
-            "size": f.size, "duration": f.duration, "state": f.state, "messages": f.messages.len(), "app": f.app,
+            "size": f.size, "duration": f.duration, "state": f.state, "messages": f.messages.len(), "app": f.app, "color": f.color,
             "type": flow::header(&f.res_headers, "content-type") })
 }
 
@@ -211,6 +211,18 @@ impl Engine {
         {
             return Err("DNS override address must be an IP address".into());
         }
+        for mock in &rules.mocks {
+            if !(100..=599).contains(&mock.status) {
+                return Err("mock status must be between 100 and 599".into());
+            }
+            for (name, value) in &mock.headers {
+                if HeaderName::from_bytes(name.as_bytes()).is_err()
+                    || HeaderValue::from_str(value).is_err()
+                {
+                    return Err(format!("invalid mock header: {name}"));
+                }
+            }
+        }
         if let Some((_, proxy)) = net::upstream(rules).map_err(|e| e.to_string())?
             && [
                 format!("127.0.0.1:{}", self.port()),
@@ -334,8 +346,12 @@ impl Engine {
     }
 
     /// Saves the traffic as a ProxyDude session, or as HAR for other tools.
-    pub fn export(&self, path: &Path) -> Result<(), String> {
-        let flows = self.shared.store.filter("", Flow::clone);
+    /// `ids` limits the export to those requests.
+    pub fn export(&self, path: &Path, ids: Option<&[u64]>) -> Result<(), String> {
+        let mut flows = self.shared.store.filter("", Flow::clone);
+        if let Some(ids) = ids {
+            flows.retain(|f| ids.contains(&f.id));
+        }
         let value = if path.extension().is_some_and(|e| e == "har") {
             har::export(&flows)
         } else {
@@ -343,6 +359,32 @@ impl Engine {
         };
         let bytes = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
         fs::write(path, bytes).map_err(|e| e.to_string())
+    }
+
+    /// The request or response body as bytes, without its content encoding.
+    pub fn body(&self, id: u64, response: bool) -> Result<Vec<u8>, String> {
+        let f = self.shared.store.get(id).ok_or("not found")?;
+        let (body, headers) = if response {
+            (&f.res_body, &f.res_headers)
+        } else {
+            (&f.req_body, &f.req_headers)
+        };
+        if body.len() >= flow::BODY_LIMIT {
+            return Err("the body was too large to keep in full".into());
+        }
+        Ok(flow::decode_bytes(body, headers).unwrap_or_else(|| body.clone()))
+    }
+
+    pub fn set_color(&self, id: u64, color: Option<String>) -> Result<(), String> {
+        if color.as_deref().is_some_and(|c| !flow::COLORS.contains(&c)) {
+            return Err("unknown colour".into());
+        }
+        self.shared.store.update(id, |f| f.color = color);
+        Ok(())
+    }
+
+    pub fn delete(&self, id: u64) {
+        self.shared.store.delete(id);
     }
 
     pub fn import(&self, path: &Path) -> Result<(), String> {

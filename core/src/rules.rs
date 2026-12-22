@@ -7,6 +7,7 @@ pub struct Rules {
     pub ssl_hosts: Vec<String>,
     pub map_local: Vec<MapLocal>,
     pub map_remote: Vec<MapRemote>,
+    pub mocks: Vec<Mock>,
     pub breakpoints: Vec<Breakpoint>,
     /// URL patterns answered with 403.
     pub block: Vec<String>,
@@ -52,6 +53,15 @@ pub struct Reverse {
 pub struct MapLocal {
     pub pattern: String,
     pub file: String,
+}
+
+/// A fixed response, sent without contacting the server.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Mock {
+    pub pattern: String,
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

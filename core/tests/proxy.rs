@@ -12,7 +12,7 @@ use hyper_util::{rt::TokioExecutor, rt::TokioIo, server::conn::auto};
 use proxydude_core::{
     Engine,
     flow::Edit,
-    rules::{Breakpoint, Dns, MapLocal, MapRemote, Reverse, Rules, Script, Throttle},
+    rules::{Breakpoint, Dns, MapLocal, MapRemote, Mock, Reverse, Rules, Script, Throttle},
 };
 use serde_json::Value;
 use std::{fs, os::unix::fs::PermissionsExt, sync::Arc, time::Duration};
@@ -231,7 +231,7 @@ async fn proxy_end_to_end() {
     // Sessions and HAR round-trip.
     for name in ["s.har", "s.proxydude"] {
         let path = dir.join(name);
-        engine.export(&path).unwrap();
+        engine.export(&path, None).unwrap();
         engine.clear();
         engine.import(&path).unwrap();
         assert_eq!(engine.list("/sent hi").len(), 1, "{name}");
@@ -294,6 +294,12 @@ async fn traffic_rules_and_extra_listeners() {
     engine
         .set_rules(Rules {
             block: vec!["*/blocked".into()],
+            mocks: vec![Mock {
+                pattern: "*/mocked*".into(),
+                status: 202,
+                headers: vec![("x-mock".into(), "1".into())],
+                body: "fake".into(),
+            }],
             throttles: vec![Throttle {
                 pattern: "*/slow".into(),
                 latency_ms: 200,
@@ -321,6 +327,13 @@ async fn traffic_rules_and_extra_listeners() {
             .await
             .starts_with("HTTP/1.1 403")
     );
+    let out = raw(proxy, get("http://nowhere.invalid/mocked?x=1")).await;
+    assert!(
+        out.starts_with("HTTP/1.1 202")
+            && out.to_lowercase().contains("x-mock: 1")
+            && out.ends_with("fake"),
+        "{out}"
+    );
     let started = std::time::Instant::now();
     assert!(
         raw(proxy, get(&format!("http://spoofed.invalid:{plain}/slow")))
@@ -341,6 +354,22 @@ async fn traffic_rules_and_extra_listeners() {
         raw(reverse, get("/rebound"))
             .await
             .starts_with("HTTP/1.1 403")
+    );
+
+    // Highlight, export a selection, save a body, delete.
+    let id = engine.list("/script")[0]["id"].as_u64().unwrap();
+    engine.set_color(id, Some("red".into())).unwrap();
+    assert!(engine.set_color(id, Some("pink".into())).is_err());
+    assert_eq!(engine.list("/script")[0]["color"], "red");
+    assert_eq!(engine.body(id, true).unwrap(), b"GET /script -scripted");
+    let har = dir.join("one.har");
+    engine.export(&har, Some(&[id])).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&har).unwrap()).unwrap()["log"]["entries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
     );
 
     // Repeat resends the original bytes.
