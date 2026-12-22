@@ -7,7 +7,6 @@ use proxydude_core::{
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
-use tauri::Emitter;
 use tauri::{AppHandle, Manager, RunEvent, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
@@ -215,7 +214,8 @@ fn build_menu(app: &tauri::App) -> tauri::Result<()> {
     use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
     let open = MenuItemBuilder::with_id("open", "Open Logs…").accelerator("CmdOrCtrl+O").build(app)?;
     let save = MenuItemBuilder::with_id("save", "Save Session…").accelerator("CmdOrCtrl+S").build(app)?;
-    let about = SubmenuBuilder::new(app, "ProxyDude").about(None).separator().hide().hide_others().show_all().separator().quit().build()?;
+    let settings = MenuItemBuilder::with_id("settings", "Settings…").accelerator("CmdOrCtrl+,").build(app)?;
+    let about = SubmenuBuilder::new(app, "ProxyDude").about(None).separator().item(&settings).separator().hide().hide_others().show_all().separator().quit().build()?;
     let rules = MenuItemBuilder::with_id("rules", "Rules…").accelerator("CmdOrCtrl+R").build(app)?;
     let connect = MenuItemBuilder::with_id("connect", "Connect a Device…").accelerator("CmdOrCtrl+D").build(app)?;
     let tools = SubmenuBuilder::new(app, "Tools").item(&connect).item(&rules).build()?;
@@ -226,8 +226,10 @@ fn build_menu(app: &tauri::App) -> tauri::Result<()> {
     app.on_menu_event(|app, event| {
         let app = app.clone();
         let id = event.id().as_ref().to_string();
-        if matches!(id.as_str(), "rules" | "connect") {
-            let _ = app.emit("menu", id);
+        if matches!(id.as_str(), "rules" | "connect" | "settings") {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.eval(format!("window.__menu('{id}')"));
+            }
             return;
         }
         tauri::async_runtime::spawn(async move {

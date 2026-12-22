@@ -1,6 +1,13 @@
 {
   "identifier": "default",
-  "description": "Window dragging for the custom title bar",
-  "windows": ["main"],
-  "permissions": ["core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize"]
+  "description": "Window dragging for the custom title bar and menu events",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
 }

@@ -1554,10 +1554,10 @@ $('compose').onclick = run(() => composer());
 $('save').onclick = run(() => invoke('save_session'));
 $('address').onclick = run(() => wizard());
 $('settings').onclick = run(() => settings());
-window.__TAURI__.event?.listen('menu', run(({ payload }) => {
-  if ($('sheet').open && payload !== 'settings') $('sheet').close();
-  return { rules: () => rulesView(), connect: () => wizard() }[payload]?.();
-}));
+window.__menu = run((id) => {
+  if ($('sheet').open) $('sheet').close();
+  return { rules: () => rulesView(), connect: () => wizard(), settings: () => settings() }[id]?.();
+});
 $('search').oninput = run(refresh);
 
 document.onkeydown = run(async (e) => {
