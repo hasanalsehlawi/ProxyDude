@@ -25,7 +25,7 @@ use hudsucker::{
 };
 use hyper_util::rt::TokioIo;
 use serde_json::json;
-use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};
+use std::{net::{IpAddr, SocketAddr}, path::Path, sync::Arc, time::Duration};
 
 const EDIT_LIMIT: usize = 10 * 1024 * 1024;
 
@@ -263,13 +263,12 @@ impl Handler {
         }
         let uri = req.uri().clone();
         let Some(host) = uri.host() else {
-            return reply(
-                StatusCode::BAD_REQUEST,
-                "text/plain",
-                b"ProxyDude: not a proxy request".to_vec(),
-            )
-            .into();
+            return self.setup_page(req.uri().path()).into();
         };
+        let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("https") { 443 } else { 80 });
+        if self.lan_denied(client, host.trim_start_matches('[').trim_end_matches(']'), port).await {
+            return reply(StatusCode::FORBIDDEN, "text/plain", b"ProxyDude: local address".to_vec()).into();
+        }
         let loopback = ["127.0.0.1", "localhost", "[::1]"].contains(&host);
         if loopback && uri.port_u16() == Some(self.shared.port) {
             return reply(
@@ -340,10 +339,55 @@ impl Handler {
         }
     }
 
+    /// Devices on the network must not reach services on this Mac through the proxy.
+    async fn lan_denied(&self, client: Option<SocketAddr>, host: &str, port: u16) -> bool {
+        let Some(_) = client.filter(|c| !c.ip().is_loopback()) else {
+            return false;
+        };
+        let own = *self.shared.lan_ip.read().unwrap_or_else(|e| e.into_inner());
+        let local = |ip: IpAddr| {
+            let ip = ip.to_canonical();
+            ip.is_loopback() || ip.is_unspecified() || Some(ip) == own
+        };
+        match tokio::net::lookup_host((host, port)).await {
+            Ok(mut addrs) => addrs.any(|a| local(a.ip())),
+            Err(_) => false,
+        }
+    }
+
+    /// Served to a device that opens the proxy address in a browser: setup steps and the CA.
+    fn setup_page(&self, path: &str) -> Response<Body> {
+        if path == "/ca.pem" {
+            return match std::fs::read(self.shared.dir.join("ca.pem")) {
+                Ok(pem) => reply(StatusCode::OK, "application/x-pem-file", pem),
+                Err(_) => reply(StatusCode::NOT_FOUND, "text/plain", Vec::new()),
+            };
+        }
+        let ip = *self.shared.lan_ip.read().unwrap_or_else(|e| e.into_inner());
+        let address = ip.map_or("this Mac's address".into(), |ip| ip.to_string());
+        let page = format!(
+            "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>\
+             <title>ProxyDude setup</title><body style='font:16px system-ui;margin:2em;max-width:34em'>\
+             <h1>ProxyDude</h1><ol>\
+             <li>Set the Wi-Fi proxy to <b>Manual</b>: server <b>{address}</b>, port <b>{port}</b>.</li>\
+             <li><a href='/ca.pem'>Download the certificate</a>.</li>\
+             <li><b>iOS:</b> Settings, Profile Downloaded, Install. Then Settings, General, About, Certificate Trust Settings, enable ProxyDude.<br>\
+             <b>Android:</b> Settings, Security, Encryption and credentials, Install a certificate, CA certificate. \
+             Apps that only trust system certificates will not be decrypted.</li></ol>",
+            port = self.shared.port
+        );
+        reply(StatusCode::OK, "text/html; charset=utf-8", page.into_bytes())
+    }
+
     /// Records the client's app name. Looked up once per connection, before forwarding,
     /// while the client's socket is still open.
     async fn identify(&self, client: Option<SocketAddr>) {
         let Some(client) = client else { return };
+        if !client.ip().is_loopback() {
+            // Another device: name it by address.
+            self.shared.store.update(self.flow, |f| f.app = Some(client.ip().to_string()));
+            return;
+        }
         let cached = self
             .shared
             .apps
@@ -383,6 +427,9 @@ impl Handler {
             .trim_start_matches('[')
             .trim_end_matches(']');
         let port = authority.port_u16().unwrap_or(443);
+        if self.lan_denied(client, host, port).await {
+            return reply(StatusCode::FORBIDDEN, "text/plain", Vec::new()).into();
+        }
         let rules = self.shared.rules();
         let urls = [
             format!("https://{}/", authority.host()),

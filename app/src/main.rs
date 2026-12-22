@@ -134,12 +134,17 @@ async fn trust_simulator(core: Core<'_>) -> Result<(), String> {
 
 #[tauri::command]
 fn status(core: Core) -> Value {
-    json!({ "port": core.port(), "systemProxy": core.system_proxy() })
+    json!({ "port": core.port(), "systemProxy": core.system_proxy(), "lan": core.lan().map(|ip| ip.to_string()) })
 }
 
 #[tauri::command]
 async fn set_system_proxy(core: Core<'_>, on: bool) -> Result<(), String> {
     core.set_system_proxy(on)
+}
+
+#[tauri::command]
+async fn set_lan(core: Core<'_>, on: bool) -> Result<(), String> {
+    core.set_lan(on).await
 }
 
 #[tauri::command]
@@ -161,6 +166,7 @@ fn main() {
             save_session,
             open_session,
             status,
+            set_lan,
             set_system_proxy,
             trust_ca,
             repeat,

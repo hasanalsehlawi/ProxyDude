@@ -45,6 +45,9 @@ pub struct Shared {
     /// WebSocket (client, URL) to flow id.
     sockets: Mutex<HashMap<(SocketAddr, String), u64>>,
     port: u16,
+    dir: PathBuf,
+    /// The Mac's address on the network while LAN access is on.
+    lan_ip: RwLock<Option<IpAddr>>,
     /// App name by client connection.
     apps: Mutex<HashMap<SocketAddr, Option<String>>>,
 }
@@ -79,6 +82,36 @@ pub struct Engine {
     /// Reverse proxy and SOCKS listeners by (port, is SOCKS).
     listeners: Mutex<HashMap<(u16, bool), JoinHandle<()>>>,
     runtime: Handle,
+    https: HttpsConnector,
+    tls: ClientConfig,
+    /// Stops the LAN listener when sent or dropped.
+    lan: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+}
+
+/// Runs a proxy on `listener` until `stop` fires.
+fn serve_proxy(
+    shared: &Arc<Shared>,
+    https: &HttpsConnector,
+    tls: &ClientConfig,
+    listener: TcpListener,
+    stop: impl Future<Output = ()> + Send + 'static,
+) -> io::Result<()> {
+    let proxy = Proxy::builder()
+        .with_listener(listener)
+        .with_ca(ca::load(&shared.dir)?)
+        .with_http_connector(https.clone())
+        .with_http_handler(Handler::new(shared.clone()))
+        .with_websocket_handler(Handler::new(shared.clone()))
+        .with_websocket_connector(Connector::Rustls(Arc::new(tls.clone())))
+        .with_graceful_shutdown(stop)
+        .build()
+        .map_err(io::Error::other)?;
+    tokio::spawn(async move {
+        if let Err(e) = proxy.start().await {
+            eprintln!("proxy stopped: {e}");
+        }
+    });
+    Ok(())
 }
 
 fn summary(f: &Flow) -> Value {
@@ -97,7 +130,7 @@ impl Engine {
     ) -> io::Result<Self> {
         fs::create_dir_all(dir)?;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-        let authority = ca::load(dir)?;
+        ca::load(dir)?; // creates the CA on first run
 
         let mut roots = RootCertStore::empty();
         roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
@@ -115,6 +148,8 @@ impl Engine {
             sockets: Mutex::default(),
             apps: Mutex::default(),
             port: listener.local_addr()?.port(),
+            dir: dir.into(),
+            lan_ip: RwLock::default(),
         });
         let https = hyper_rustls::HttpsConnectorBuilder::new()
             .with_tls_config(tls.clone())
@@ -123,37 +158,66 @@ impl Engine {
             .enable_http2()
             .wrap_connector(net::Dialer(shared.clone()));
 
-        let proxy = Proxy::builder()
-            .with_listener(listener)
-            .with_ca(authority)
-            .with_http_connector(https.clone())
-            .with_http_handler(Handler::new(shared.clone()))
-            .with_websocket_handler(Handler::new(shared.clone()))
-            .with_websocket_connector(Connector::Rustls(Arc::new(tls)))
-            .build()
-            .map_err(io::Error::other)?;
-        tokio::spawn(async move {
-            if let Err(e) = proxy.start().await {
-                eprintln!("proxy stopped: {e}");
-            }
-        });
+        serve_proxy(&shared, &https, &tls, listener, std::future::pending())?;
         // Undo a system proxy left behind by a crash.
         if let Err(e) = sysproxy::disable(&dir.join("sysproxy.json")) {
             eprintln!("could not restore the system proxy: {e}");
         }
-        let client = Client::builder(TokioExecutor::new()).build(https);
+        let client = Client::builder(TokioExecutor::new()).build(https.clone());
         let engine = Self {
             shared,
             client,
             dir: dir.into(),
             listeners: Mutex::default(),
             runtime: Handle::current(),
+            https,
+            tls,
+            lan: Mutex::default(),
         };
         // A port taken by something else must not stop the proxy from starting.
         if let Err(e) = engine.listen(&engine.rules()) {
             eprintln!("{e}");
         }
         Ok(engine)
+    }
+
+    /// The Mac's LAN address while other devices may connect.
+    pub fn lan(&self) -> Option<IpAddr> {
+        *self.shared.lan_ip.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Lets other devices on the network use the proxy (off by default).
+    /// Only the proxy port opens; reverse proxy and SOCKS ports stay on loopback.
+    pub async fn set_lan(&self, on: bool) -> Result<(), String> {
+        let mut lan = self.lan.lock().unwrap_or_else(|e| e.into_inner());
+        if !on {
+            lan.take();
+            *self.shared.lan_ip.write().unwrap_or_else(|e| e.into_inner()) = None;
+            return Ok(());
+        }
+        if lan.is_some() {
+            return Ok(());
+        }
+        // Connecting a UDP socket sends nothing; it only picks the outgoing interface.
+        let ip = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
+            .and_then(|s| s.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).and_then(|_| s.local_addr()))
+            .map(|a| a.ip())
+            .map_err(|_| "no network connection found".to_string())?;
+        if ip.is_loopback() || ip.is_unspecified() {
+            return Err("no network connection found".into());
+        }
+        let listener = std::net::TcpListener::bind((ip, self.port()))
+            .and_then(|l| l.set_nonblocking(true).map(|_| l))
+            .and_then(TcpListener::from_std)
+            .map_err(|e| format!("{ip}:{}: {e}", self.port()))?;
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        serve_proxy(&self.shared, &self.https, &self.tls, listener, async {
+            let _ = stopped.await;
+        })
+        .map_err(|e| e.to_string())?;
+        *lan = Some(stop);
+        *self.shared.lan_ip.write().unwrap_or_else(|e| e.into_inner()) = Some(ip);
+        Ok(())
     }
 
     pub fn port(&self) -> u16 {

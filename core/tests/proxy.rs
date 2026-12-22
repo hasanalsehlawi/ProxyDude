@@ -413,3 +413,31 @@ async fn traffic_rules_and_extra_listeners() {
     assert_eq!(other.list("/chained").len(), 1);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test]
+async fn lan_access_is_opt_in_and_cannot_reach_this_mac() {
+    let dir = std::env::temp_dir().join(format!("proxydude-lan-{}", std::process::id()));
+    let engine = Engine::start(&dir, 0, vec![]).await.unwrap();
+    assert!(engine.lan().is_none());
+    let up = upstream(None).await;
+    if engine.set_lan(true).await.is_err() {
+        return; // no network interface in this environment
+    }
+    let ip = engine.lan().unwrap();
+    // A LAN client is refused loopback targets, here via the loopback-bound upstream.
+    let lan = TcpStream::connect((ip, engine.port())).await;
+    let mut lan = lan.unwrap();
+    // The connection comes from the LAN address, which counts as another device.
+    lan.write_all(format!("GET http://127.0.0.1:{up}/x HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    let mut buf = vec![0; 512];
+    let n = lan.read(&mut buf).await.unwrap();
+    assert!(String::from_utf8_lossy(&buf[..n]).contains("403"), "{}", String::from_utf8_lossy(&buf[..n]));
+    // The setup page serves the CA.
+    let page = raw(engine.port(), "GET /ca.pem HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".into()).await;
+    assert!(page.contains("BEGIN CERTIFICATE"));
+    engine.set_lan(false).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(TcpStream::connect((ip, engine.port())).await.is_err());
+}

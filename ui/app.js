@@ -736,10 +736,26 @@ async function clear() {
   await refresh();
 }
 
+let lanAddress = '';
+
+function deviceSetup() {
+  const [host, port] = lanAddress.split(':');
+  sheet('Set up a device',
+    el('p', { className: 'help', textContent: 'On the phone, join the same Wi-Fi network, then:' }),
+    el('ol', {},
+      el('li', { textContent: `Set the Wi-Fi proxy to Manual: server ${host}, port ${port}.` }),
+      el('li', { textContent: `Open http://${lanAddress}/ in the phone's browser and install the certificate.` }),
+      el('li', { textContent: 'iOS: Settings > General > About > Certificate Trust Settings, turn ProxyDude on. Android: Settings > Security > Install a certificate > CA certificate.' }),
+      el('li', { textContent: 'Android apps that only trust system certificates will not be decrypted.' })));
+}
+
 async function showStatus() {
-  const { port, systemProxy } = await invoke('status');
-  $('address').textContent = `127.0.0.1:${port}`;
+  const { port, systemProxy, lan } = await invoke('status');
+  lanAddress = lan ? `${lan}:${port}` : '';
+  $('address').textContent = lan ? lanAddress : `127.0.0.1:${port}`;
+  $('address').title = lan ? 'Device setup' : '';
   $('system').checked = systemProxy;
+  $('lan').checked = !!lan;
 }
 
 $('clear').onclick = run(clear);
@@ -753,6 +769,21 @@ $('open').onclick = run(async () => {
 $('trust').onclick = run(() => invoke('trust_ca'));
 $('simulator').onclick = run(() => invoke('trust_simulator'));
 $('search').oninput = run(refresh);
+$('address').onclick = () => lanAddress && deviceSetup();
+$('lan').onchange = run(async () => {
+  if (!$('lan').checked) {
+    await invoke('set_lan', { on: false });
+    return showStatus();
+  }
+  $('lan').checked = false;
+  sheet('Allow other devices?',
+    el('p', { className: 'help', textContent: 'Anyone on your Wi-Fi network will be able to send traffic through ProxyDude and see it here. Devices cannot reach services on this Mac through it. Only turn this on on a network you trust. It switches off when you quit.' }),
+    button('Allow Wi-Fi access', run(async () => {
+      await invoke('set_lan', { on: true });
+      await showStatus();
+      deviceSetup();
+    }), { className: 'primary' }));
+});
 $('system').onchange = run(async () => {
   try {
     await invoke('set_system_proxy', { on: $('system').checked });

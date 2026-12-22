@@ -8,7 +8,7 @@
 </head>
 <body>
   <header data-tauri-drag-region>
-    <div class="brand" data-tauri-drag-region><svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8B6CFF"/><stop offset="1" stop-color="#1E3A8A"/></linearGradient></defs><rect width="24" height="24" rx="6" fill="url(#lg)" stroke="none"/><g fill="none" stroke="#fff" stroke-width="1.6"><circle cx="12" cy="12" r="4.2"/><path d="M5.5 9.5h1.5M5.5 12h1.5M5.5 14.5h1.5" opacity=".6"/><path d="M17.5 12h1.5m-.9-1.2.9 1.2-.9 1.2" stroke="#5EEAD4"/></g><circle cx="12" cy="12" r="1.2" fill="#fff" stroke="none"/></svg><i id="dot" title="Proxy is running"></i><strong data-tauri-drag-region>ProxyDude</strong><code id="address" data-tauri-drag-region></code></div>
+    <div class="brand" data-tauri-drag-region><svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8B6CFF"/><stop offset="1" stop-color="#1E3A8A"/></linearGradient></defs><rect width="24" height="24" rx="6" fill="url(#lg)" stroke="none"/><g fill="none" stroke="#fff" stroke-width="1.6"><circle cx="12" cy="12" r="4.2"/><path d="M5.5 9.5h1.5M5.5 12h1.5M5.5 14.5h1.5" opacity=".6"/><path d="M17.5 12h1.5m-.9-1.2.9 1.2-.9 1.2" stroke="#5EEAD4"/></g><circle cx="12" cy="12" r="1.2" fill="#fff" stroke="none"/></svg><i id="dot" title="Proxy is running"></i><strong data-tauri-drag-region>ProxyDude</strong><code id="address"></code></div>
     <div class="tools">
       <button id="clear" class="tool" title="Clear (⌘K)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg><span>Clear</span></button>
       <button id="compose" class="tool" title="Compose a request (⌘N)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L20 8l-4-4L4 16zM14 6l4 4"/></svg><span>Compose</span></button>
@@ -18,6 +18,7 @@
       <button id="trust" class="tool" title="Trust the ProxyDude root certificate"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.500 8-8 9-4.500-1-8-4-8-9V6zM8.500 12l2.500 2.500 4.500-5"/></svg><span>Trust CA</span></button>
       <button id="simulator" class="tool" title="Trust the root certificate in the booted iOS Simulator"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v18H7zM11 18h2"/></svg><span>Simulator</span></button>
     </div>
+    <label class="switch" title="Let phones and other devices on your network use ProxyDude">Wi-Fi access <input id="lan" type="checkbox" role="switch"></label>
     <label class="switch" title="Route this Mac's traffic through ProxyDude">System proxy <input id="system" type="checkbox" role="switch"></label>
   </header>
   <div id="app">
