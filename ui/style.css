@@ -258,3 +258,6 @@ form.card button { margin-top: 6px; }
 .brand code:hover { color: var(--accent); }
 .platforms { padding-top: 14px; }
 .settings { padding-top: 12px; }
+.step, .step * { user-select: text; }
+.step .qr { display: block; width: 168px; height: 168px; margin: 10px 0; padding: 8px; border-radius: 10px; background: #fff; }
+.step p > span { display: block; margin-bottom: 4px; }

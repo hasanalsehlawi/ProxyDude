@@ -265,6 +265,14 @@ impl Handler {
         let Some(host) = uri.host() else {
             return self.setup_page(req.uri().path()).into();
         };
+        let bare = host.trim_start_matches('[').trim_end_matches(']');
+        let own = *self.shared.lan_ip.read().unwrap_or_else(|e| e.into_inner());
+        let is_self = bare == "127.0.0.1"
+            || bare == "localhost"
+            || own.is_some_and(|ip| bare == ip.to_string());
+        if is_self && uri.scheme_str() != Some("https") && uri.port_u16() == Some(self.shared.port) {
+            return self.setup_page(uri.path()).into();
+        }
         let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("https") { 443 } else { 80 });
         if self.lan_denied(client, host.trim_start_matches('[').trim_end_matches(']'), port).await {
             return reply(StatusCode::FORBIDDEN, "text/plain", b"ProxyDude: local address".to_vec()).into();
@@ -357,23 +365,69 @@ impl Handler {
 
     /// Served to a device that opens the proxy address in a browser: setup steps and the CA.
     fn setup_page(&self, path: &str) -> Response<Body> {
-        if path == "/ca.pem" {
+        if path == "/ProxyDude.mobileconfig" {
+            return match std::fs::read_to_string(self.shared.dir.join("ca.pem")) {
+                Ok(pem) => {
+                    let der: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
+                    let profile = format!(
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\
+                         <plist version=\"1.0\"><dict><key>PayloadType</key><string>Configuration</string>\
+                         <key>PayloadVersion</key><integer>1</integer>\
+                         <key>PayloadIdentifier</key><string>dev.proxydude.ca.profile</string>\
+                         <key>PayloadUUID</key><string>6B1F5E52-0C55-4C0B-9A52-0F1D6E7A4A10</string>\
+                         <key>PayloadDisplayName</key><string>ProxyDude certificate</string>\
+                         <key>PayloadContent</key><array><dict>\
+                         <key>PayloadType</key><string>com.apple.security.root</string>\
+                         <key>PayloadVersion</key><integer>1</integer>\
+                         <key>PayloadIdentifier</key><string>dev.proxydude.ca</string>\
+                         <key>PayloadUUID</key><string>0E8C1D6F-3A5B-4E7D-8C21-5B7A9D4F2E31</string>\
+                         <key>PayloadDisplayName</key><string>ProxyDude Root CA</string>\
+                         <key>PayloadContent</key><data>{der}</data></dict></array></dict></plist>"
+                    );
+                    let mut response =
+                        reply(StatusCode::OK, "application/x-apple-aspen-config", profile.into_bytes());
+                    response.headers_mut().insert(
+                        "content-disposition",
+                        HeaderValue::from_static("attachment; filename=\"ProxyDude.mobileconfig\""),
+                    );
+                    response
+                }
+                Err(_) => reply(StatusCode::NOT_FOUND, "text/plain", Vec::new()),
+            };
+        }
+        if path == "/ca.pem" || path == "/ca.crt" {
             return match std::fs::read(self.shared.dir.join("ca.pem")) {
-                Ok(pem) => reply(StatusCode::OK, "application/x-pem-file", pem),
+                Ok(pem) => {
+                    // The certificate type makes iOS and Android offer to install it.
+                    let mut response = reply(StatusCode::OK, "application/x-x509-ca-cert", pem);
+                    response.headers_mut().insert(
+                        "content-disposition",
+                        HeaderValue::from_static("attachment; filename=\"ProxyDude.crt\""),
+                    );
+                    response
+                }
                 Err(_) => reply(StatusCode::NOT_FOUND, "text/plain", Vec::new()),
             };
         }
         let ip = *self.shared.lan_ip.read().unwrap_or_else(|e| e.into_inner());
         let address = ip.map_or("this Mac's address".into(), |ip| ip.to_string());
         let page = format!(
-            "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>\
-             <title>ProxyDude setup</title><body style='font:16px system-ui;margin:2em;max-width:34em'>\
-             <h1>ProxyDude</h1><ol>\
-             <li>Set the Wi-Fi proxy to <b>Manual</b>: server <b>{address}</b>, port <b>{port}</b>.</li>\
-             <li><a href='/ca.pem'>Download the certificate</a>.</li>\
-             <li><b>iOS:</b> Settings, Profile Downloaded, Install. Then Settings, General, About, Certificate Trust Settings, enable ProxyDude.<br>\
-             <b>Android:</b> Settings, Security, Encryption and credentials, Install a certificate, CA certificate. \
-             Apps that only trust system certificates will not be decrypted.</li></ol>",
+            "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
+             <title>ProxyDude</title>\
+             <style>body{{font:17px system-ui;margin:0;padding:24px;max-width:34em}}\
+             a.b{{display:block;margin:14px 0;padding:16px;border-radius:12px;background:#3b6df6;color:#fff;\
+             text-align:center;text-decoration:none;font-weight:600}}a.b.s{{background:#6b7280}}\
+             li{{margin:10px 0}}</style>\
+             <h1>ProxyDude</h1><p>Install the certificate so HTTPS traffic can be inspected.</p>\
+             <a class=b href='/ProxyDude.mobileconfig'>iPhone / iPad: download profile</a>\
+             <a class='b s' href='/ca.crt'>Android: download certificate</a>\
+             <h3>iPhone / iPad (Safari)</h3><ol><li>Tap the first button, then Allow.</li>\
+             <li>Settings > Profile Downloaded > Install.</li>\
+             <li>Settings > General > About > Certificate Trust Settings > turn ProxyDude on.</li></ol>\
+             <h3>Android</h3><ol><li>Tap the second button; the file is saved to Downloads.</li>\
+             <li>Settings > Security > Encryption and credentials > Install a certificate > CA certificate > Install anyway.</li>\
+             <li>Pick ProxyDude.crt from Downloads.</li></ol>\
+             <p style='color:#6b7280'>Wi-Fi proxy: {address}, port {port}. Apps that only trust system certificates will not be decrypted.</p>",
             port = self.shared.port
         );
         reply(StatusCode::OK, "text/html; charset=utf-8", page.into_bytes())

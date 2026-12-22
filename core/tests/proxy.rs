@@ -421,7 +421,8 @@ async fn lan_access_is_opt_in_and_cannot_reach_this_mac() {
     assert!(engine.lan().is_none());
     let up = upstream(None).await;
     if engine.set_lan(true).await.is_err() {
-        return; // no network interface in this environment
+        eprintln!("SKIPPED: no network interface");
+        return;
     }
     let ip = engine.lan().unwrap();
     // A LAN client is refused loopback targets, here via the loopback-bound upstream.
@@ -435,8 +436,15 @@ async fn lan_access_is_opt_in_and_cannot_reach_this_mac() {
     let n = lan.read(&mut buf).await.unwrap();
     assert!(String::from_utf8_lossy(&buf[..n]).contains("403"), "{}", String::from_utf8_lossy(&buf[..n]));
     // The setup page serves the CA.
-    let page = raw(engine.port(), "GET /ca.pem HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".into()).await;
+    let page = raw(engine.port(), "GET /ca.crt HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".into()).await;
     assert!(page.contains("BEGIN CERTIFICATE"));
+    let page = raw(engine.port(), "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".into()).await;
+    assert!(page.contains("download profile") && page.contains("/ca.crt"));
+    // A phone that already uses the proxy asks for the setup page with an absolute URI.
+    let port = engine.port();
+    let proxied = raw(port, format!("GET http://{ip}:{port}/ProxyDude.mobileconfig HTTP/1.1\r\nHost: {ip}:{port}\r\nConnection: close\r\n\r\n")).await;
+    assert!(proxied.contains("com.apple.security.root") && proxied.contains("x-apple-aspen-config"), "{proxied}");
+    assert!(engine.setup_qr().unwrap().contains("<svg"));
     engine.set_lan(false).await.unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(TcpStream::connect((ip, engine.port())).await.is_err());

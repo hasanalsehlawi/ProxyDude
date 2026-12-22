@@ -148,6 +148,11 @@ async fn set_lan(core: Core<'_>, on: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn setup_qr(core: Core) -> Result<String, String> {
+    core.setup_qr()
+}
+
+#[tauri::command]
 async fn trust_ca(core: Core<'_>) -> Result<(), String> {
     core.trust_ca()
 }
@@ -167,6 +172,7 @@ fn main() {
             open_session,
             status,
             set_lan,
+            setup_qr,
             set_system_proxy,
             trust_ca,
             repeat,

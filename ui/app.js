@@ -845,6 +845,16 @@ async function wizard(which = platform) {
   const peers = [...new Set(flows.map((f) => f.app).filter((a) => /^[\d.]+$|:/.test(a ?? '')))];
   const seen = (names, hint) => step(4, names.length > 0, 'Check the connection',
     names.length ? `Receiving traffic from ${names.join(', ')}.` : hint);
+  let qr = null;
+  if (lan) {
+    const svg = await invoke('setup_qr').catch(() => null);
+    if (svg) qr = el('img', { className: 'qr', alt: 'QR code of the setup page', src: `data:image/svg+xml;utf8,${encodeURIComponent(svg)}` });
+  }
+  const setupUrl = `http://${lan}:${port}/`;
+  const copy = button('Copy link', async () => { await navigator.clipboard.writeText(setupUrl); notify('Link copied'); });
+  const install = (how) => step(3, false, 'Install the certificate on the phone', lan
+    ? [el('span', {}, 'On the phone, scan this code with the camera, or open ', code(setupUrl), '. Then tap the download button on that page.'), qr, copy, how]
+    : 'Needs the address from step 1.');
   const sim = flows.some((f) => /simulator|mobilesafari/i.test(f.app ?? ''));
   const wifi = step(1, !!lan, 'Allow Wi-Fi access',
     lan ? ['Listening on ', code(`${lan}:${port}`), '. Phone and Mac must be on the same network.'] : 'Lets devices on your network connect. Off by default; you confirm first.',
@@ -853,14 +863,12 @@ async function wizard(which = platform) {
     ios: [wifi,
       step(2, false, 'Set the proxy on the iPhone', lan
         ? ['Settings > Wi-Fi > (i) next to your network > Configure Proxy > Manual. Server ', code(lan), ', port ', code(port), '.'] : 'Needs the address from step 1.'),
-      step(3, false, 'Install and trust the certificate', lan
-        ? ['In Safari open ', code(`http://${lan}:${port}/`), ', tap Download, then Settings > Profile Downloaded > Install. Finally Settings > General > About > Certificate Trust Settings > turn ProxyDude on.'] : 'Needs the address from step 1.'),
+      install(el('span', {}, 'iPhone: tap Download profile, then Allow. Open Settings > Profile Downloaded > Install. Then Settings > General > About > Certificate Trust Settings > turn ProxyDude on. Use Safari.')),
       seen(peers, 'Open any app or website on the iPhone; it appears here.')],
     android: [wifi,
       step(2, false, 'Set the proxy on the phone', lan
         ? ['Settings > Wi-Fi > your network > Advanced > Proxy > Manual. Host ', code(lan), ', port ', code(port), '.'] : 'Needs the address from step 1.'),
-      step(3, false, 'Install the certificate', lan
-        ? ['In the browser open ', code(`http://${lan}:${port}/`), ' and download it, then Settings > Security > Encryption and credentials > Install a certificate > CA certificate. Apps that only trust system certificates will not be decrypted.'] : 'Needs the address from step 1.'),
+      install(el('span', {}, 'Android: tap Download certificate (saved to Downloads). Then Settings > Security > Encryption and credentials > Install a certificate > CA certificate > Install anyway, and pick ProxyDude.crt. Apps that only trust system certificates will not be decrypted.')),
       seen(peers, 'Open any website on the phone; it appears here.')],
     simulator: [
       step(1, false, 'Install the certificate in the Simulator', 'Boot a simulator first. This trusts the ProxyDude certificate in it.',
