@@ -311,8 +311,16 @@ function highlightForm(initial, done) {
     picks.forEach((b) => b.classList.toggle('on', b.title === c));
   }, { className: `swatch ${c}${c === color ? ' on' : ''}`, title: c }));
   const error = el('div', { className: 'error' });
-  return el('div', {}, pattern.node,
-    el('label', { className: 'field check' }, regex, ' Regular expression'),
+  const hint = el('p', { className: 'hint' });
+  const count = () => {
+    const text = pattern.input.value.trim();
+    const re = text ? matcher({ pattern: text, regex: regex.checked }) : null;
+    hint.textContent = !text ? '' : !re ? 'Invalid pattern' : `Matches ${flows.filter((f) => re.test(regex.checked ? f.url : noScheme(f.url))).length} of ${flows.length} requests now`;
+  };
+  pattern.input.oninput = regex.onchange = count;
+  count();
+  return el('div', {}, pattern.node, hint,
+    el('label', { className: 'check' }, regex, ' Regular expression'),
     el('div', { className: 'menu-colors' }, ...picks), error,
     button('Add highlight', () => {
       const text = pattern.input.value.trim();
@@ -1532,8 +1540,7 @@ let wizardTimer = null;
 async function showStatus() {
   const { port, systemProxy, lan, lanRemembered } = await invoke('status');
   lanAddress = lan ? `${lan}:${port}` : '';
-  $('address').textContent = lan ? lanAddress : `127.0.0.1:${port}`;
-  $('system').checked = systemProxy;
+  $('address').querySelector('code').textContent = lan ? lanAddress : `127.0.0.1:${port}`;
   return { lan, lanRemembered };
 }
 
@@ -1541,21 +1548,10 @@ $('clear').onclick = run(clear);
 $('compose').onclick = run(() => composer());
 $('rules').onclick = run(() => rulesView());
 $('save').onclick = run(() => invoke('save_session'));
-$('open').onclick = run(async () => {
-  await invoke('open_session');
-  await refresh();
-});
 $('address').onclick = run(() => wizard());
 $('connect').onclick = run(() => wizard());
 $('settings').onclick = run(() => settings());
 $('search').oninput = run(refresh);
-$('system').onchange = run(async () => {
-  try {
-    await invoke('set_system_proxy', { on: $('system').checked });
-  } finally {
-    await showStatus();
-  }
-});
 
 document.onkeydown = run(async (e) => {
   if (menu) {
@@ -1588,7 +1584,7 @@ document.onkeydown = run(async (e) => {
     picked = new Set(visible().map((f) => f.id));
     return paint();
   }
-  const command = { k: clear, n: () => composer(), s: () => $('save').click(), f: () => $('search').focus() }[e.key];
+  const command = { k: clear, n: () => composer(), f: () => $('search').focus() }[e.key];
   if (e.metaKey && command) {
     e.preventDefault();
     return command();

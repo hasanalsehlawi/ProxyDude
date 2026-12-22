@@ -210,6 +210,33 @@ fn open_paths(app: &AppHandle, paths: Vec<std::path::PathBuf>) {
     });
 }
 
+fn build_menu(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+    let open = MenuItemBuilder::with_id("open", "Open…").accelerator("CmdOrCtrl+O").build(app)?;
+    let save = MenuItemBuilder::with_id("save", "Save Session…").accelerator("CmdOrCtrl+S").build(app)?;
+    let about = SubmenuBuilder::new(app, "ProxyDude").about(None).separator().hide().hide_others().show_all().separator().quit().build()?;
+    let file = SubmenuBuilder::new(app, "File").item(&open).item(&save).separator().close_window().build()?;
+    let edit = SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().build()?;
+    let window = SubmenuBuilder::new(app, "Window").minimize().maximize().build()?;
+    app.set_menu(MenuBuilder::new(app).items(&[&about, &file, &edit, &window]).build()?)?;
+    app.on_menu_event(|app, event| {
+        let app = app.clone();
+        let id = event.id().as_ref().to_string();
+        tauri::async_runtime::spawn(async move {
+            let Some(core) = app.try_state::<Arc<Engine>>() else { return };
+            let result = match id.as_str() {
+                "open" => open_session(app.clone(), core).await,
+                "save" => save_session(app.clone(), core).await,
+                _ => return,
+            };
+            if let Err(e) = result {
+                app.dialog().message(e).kind(MessageDialogKind::Error).show(|_| {});
+            }
+        });
+    });
+    Ok(())
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -241,6 +268,7 @@ fn main() {
             delete_flow
         ])
         .setup(|app| {
+            build_menu(app)?;
             let dir = app.path().app_data_dir()?;
             let port = std::env::var("PROXYDUDE_PORT")
                 .ok()
