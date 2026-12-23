@@ -136,10 +136,11 @@ fn saved_delete(app: AppHandle, name: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn test_rule(pattern: String, regex: bool, subpaths: bool, method: String, sample_method: String, sample_url: String) -> Result<bool, String> {
+fn test_rule(pattern: String, regex: bool, subpaths: bool, method: String, sample_method: String, sample_url: String) -> Result<Value, String> {
     let scope = proxydude_core::rules::Scope { method, regex, subpaths, ..Default::default() };
     scope.check(&pattern)?;
-    Ok(scope.hit(&pattern, &sample_method, &sample_url))
+    let reason = scope.why_not(&pattern, &sample_method, &sample_url);
+    Ok(json!({ "hit": reason.is_none(), "reason": reason }))
 }
 
 /// A file or folder chosen in a native dialog, for Map Local.
@@ -152,10 +153,9 @@ async fn pick_path(app: AppHandle, folder: bool) -> Result<Option<String>, Strin
 
 #[tauri::command]
 async fn open_session(app: AppHandle, core: Core<'_>) -> Result<(), String> {
-    let dialog = app
-        .dialog()
-        .file()
-        .add_filter("Sessions and logs", &["proxydude", "har", "chlz", "chlsj", "proxymanlogv2"]);
+    // No type filter: macOS greys out files whose extensions it does not know (.chlz,
+    // .proxymanlogv2), and the importer recognises the format from the content anyway.
+    let dialog = app.dialog().file().set_title("Open logs (HAR, ProxyDude, Charles, Proxyman)");
     match dialog.blocking_pick_file() {
         Some(path) => core.import(&path.into_path().map_err(|e| e.to_string())?),
         None => Ok(()),

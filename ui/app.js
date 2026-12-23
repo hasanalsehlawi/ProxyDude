@@ -416,7 +416,10 @@ $('sidefilter').oninput = () => {
   renderSidebar();
 };
 
-const fmtTime = (t) => new Date(t).toLocaleTimeString([], { hour12: false });
+const fmtTime = (t) => {
+  const d = new Date(t);
+  return `${d.toLocaleTimeString([], { hour12: false })}.${String(d.getMilliseconds()).padStart(3, '0')}`;
+};
 const ms = (n) => (n == null ? '' : duration(n));
 const STATES = { done: 'Completed', error: 'Failed', pending: 'Pending', paused: 'Paused', tunnel: 'Tunnel' };
 const dotColor = (f) => (f.state === 'error' ? 'red' : f.state === 'paused' ? 'orange' : f.state === 'done'
@@ -438,9 +441,9 @@ const COLUMN_DEFS = [
   { id: 'code', label: 'Code', width: 74, cell: (f) => (f.status ? badge(f.status, statusColor(f.status)) : badge(f.state, f.state === 'error' ? 'red' : 'gray')), sort: (f) => f.status ?? 0 },
   { id: 'type', label: 'Type', width: 90, cell: (f) => kind(f.type), sort: (f) => f.type ?? '', dim: true },
   { id: 'date', label: 'Date', width: 96, cell: (f) => new Date(f.time).toLocaleDateString(), sort: (f) => f.time, dim: true },
-  { id: 'time', label: 'Time', width: 76, cell: (f) => fmtTime(f.time), sort: (f) => f.time, dim: true },
+  { id: 'time', label: 'Time', width: 104, cell: (f) => fmtTime(f.time), sort: (f) => f.time, dim: true },
   { id: 'duration', label: 'Duration', width: 88, cell: (f) => duration(f.duration), sort: (f) => f.duration ?? 0, dim: true },
-  { id: 'complete', label: 'Time Complete', width: 110, cell: (f) => (f.duration == null ? '' : fmtTime(f.time + f.duration)), sort: (f) => f.time + (f.duration ?? 0), dim: true },
+  { id: 'complete', label: 'Time Complete', width: 124, cell: (f) => (f.duration == null ? '' : fmtTime(f.time + f.duration)), sort: (f) => f.time + (f.duration ?? 0), dim: true },
   { id: 'reqTotal', label: 'Request Total Time', width: 130, cell: (f) => ms(f.reqMs), sort: (f) => f.reqMs ?? 0, dim: true },
   { id: 'resTotal', label: 'Response Total Time', width: 140, cell: (f) => (f.duration == null || f.latency == null ? '' : ms(Math.max(0, f.duration - f.latency))), sort: (f) => (f.duration ?? 0) - (f.latency ?? 0), dim: true },
   { id: 'latency', label: 'Latency', width: 84, cell: (f) => ms(f.latency), sort: (f) => f.latency ?? 0, dim: true },
@@ -521,7 +524,8 @@ function matcher(rule) {
   }
   return matchers.get(key);
 }
-const ruleColor = (f) => highlights.find((r) => matcher(r) && matchesRule(matcher(r), r.regex, f.url))?.color;
+let highlightsOn = localStorage.getItem('highlightsOn') !== '0';
+const ruleColor = (f) => highlightsOn && highlights.find((r) => matcher(r) && matchesRule(matcher(r), r.regex, f.url))?.color;
 
 function highlightForm(initial, done) {
   let color = 'yellow';
@@ -1263,6 +1267,9 @@ function responseView(f) {
   return el('div', {},
     el('div', { className: 'summary' }, badge(f.status, statusColor(f.status)),
       el('span', { className: 'dim', textContent: [duration(f.duration), size(f.size)].filter(Boolean).join(' · ') })),
+    f.time && f.duration != null ? el('details', {}, el('summary', { textContent: `Timing (${duration(f.duration)})` }), pairs([
+      ['Started', fmtTime(f.time)], ['Finished', fmtTime(f.time + f.duration)], ['Total', `${f.duration} ms`],
+    ])) : null,
     el('details', {}, el('summary', { textContent: `Headers (${f.resHeaders.length})` }), pairs(f.resHeaders)),
     f.resPreview ? previewView(f.resPreview) : bodyView(f.resBody, f.resHeaders, f.resTruncated, f.resBytes));
 }
@@ -1456,8 +1463,8 @@ function ruleEditor(category, rules, index, save) {
   const sampleMethod = choose(METHODS.slice(1), 'GET');
   const check = run(async () => {
     try {
-      const hit = await invoke('test_rule', { pattern: url.input.value, regex: mode.value === 'regex', subpaths: subpaths.checked, method: method.value, sampleMethod: sampleMethod.value, sampleUrl: sample.value });
-      verdict.textContent = hit ? '✓ Matches' : '✗ Does not match';
+      const { hit, reason } = await invoke('test_rule', { pattern: url.input.value, regex: mode.value === 'regex', subpaths: subpaths.checked, method: method.value, sampleMethod: sampleMethod.value, sampleUrl: sample.value });
+      verdict.textContent = hit ? '✓ Matches' : `✗ ${reason}`;
       verdict.className = `verdict ${hit ? 'yes' : 'no'}`;
     } catch (e) {
       verdict.textContent = String(e.message ?? e);
@@ -1552,14 +1559,33 @@ function ruleEditor(category, rules, index, save) {
     el('h3', { textContent: kind === 'mapLocal' ? 'Map to' : kind === 'mocks' ? 'Respond with' : kind === 'mapRemote' ? 'Send to' : 'Pause' }), target, error,
     el('div', { className: 'actions' }, button('Cancel', () => rulesView(category.id)), button('Save  ⌘S', commit, { className: 'primary' })));
   root.addEventListener('keydown', (e) => { if (e.metaKey && e.key.toLowerCase() === 's') { e.preventDefault(); commit(); } });
+  if (editorHost?.isConnected) {
+    editorHost.replaceChildren(el('h3', { className: 'ed-title', textContent: `${index == null ? 'New' : 'Edit'} ${category.title.replace(/s$/, '').toLowerCase()}` }), root);
+    document.querySelectorAll('.rule.current').forEach((n) => n.classList.remove('current'));
+    if (index != null) document.querySelectorAll('.rule')[index]?.classList.add('current');
+    name.input.focus();
+    return;
+  }
   $('sheet').classList.add('wide');
   sheet(`${index == null ? 'New' : 'Edit'} ${category.title.replace(/s$/, '').toLowerCase()}`, root);
 }
+let editorHost = null;
 
 const FEATURES = new Set(['ssl', 'mocks', 'mapLocal', 'mapRemote', 'breakpoints', 'scripts', 'block', 'allow', 'throttles', 'dns']);
 let featureRules = null; // the rules object of the open Rules sheet
 const featureOn = (id) => !(featureRules?.off ?? []).includes(id);
 let featureSave = null;
+function highlightSwitch() {
+  const input = el('input', { type: 'checkbox', checked: highlightsOn, role: 'switch', ariaLabel: 'Turn highlights on or off' });
+  input.onchange = run(() => {
+    highlightsOn = input.checked;
+    localStorage.setItem('highlightsOn', highlightsOn ? '1' : '0');
+    paint();
+    return rulesView('highlight');
+  });
+  return el('label', { className: 'switch feature-switch', title: 'Turn all highlights on or off' }, el('span', { textContent: highlightsOn ? 'On' : 'Off' }), input);
+}
+
 function featureSwitch(id) {
   const input = el('input', { type: 'checkbox', checked: featureOn(id), role: 'switch', ariaLabel: `Turn ${id} on or off` });
   input.onchange = run(() => featureSave({ off: input.checked ? featureRules.off.filter((f) => f !== id) : [...new Set([...featureRules.off, id])] }));
@@ -1665,11 +1691,16 @@ async function rulesView(open = ruleCategory) {
       button('Apply', () => save({ upstream: upstream.value.trim(), socksPort: Number(socks.value) }), { className: 'primary' }))];
   }
 
+  editorHost = null;
+  if (category.editor) {
+    editorHost = el('div', { className: 'split-editor' }, el('p', { className: 'none', textContent: 'Pick a rule to edit it here, or add a new one.' }));
+    body = [el('div', { className: 'split' }, el('div', { className: 'split-list' }, ...body), editorHost)];
+  }
   $('sheet').classList.add('wide');
   sheet('Rules', el('div', { className: 'rules' }, nav,
     el('div', { className: 'rules-pane' },
       el('div', { className: 'pane-head' }, el('h2', { textContent: category.title }),
-        category.key && !category.local && FEATURES.has(category.id) ? featureSwitch(category.id) : null),
+        category.key && !category.local && FEATURES.has(category.id) ? featureSwitch(category.id) : category.local ? highlightSwitch() : null),
       el('p', { className: 'help', textContent: category.help }), error,
       el('div', { className: `feature${category.key && !featureOn(category.id) ? ' off' : ''}` }, ...body))));
 }
@@ -2069,6 +2100,38 @@ $('address').onclick = run((e) => {
 });
 $('filters').onclick = () => toggleBar();
 $('settings').onclick = run(() => settings());
+function commandPalette() {
+  const actions = [
+    ['Open Rules', () => rulesView()], ['Connect a device…', () => wizard()], ['Settings…', () => settings()],
+    ['Compose request', () => composer()], ['Show filters', () => toggleBar()], ['Clear all requests', () => clear()],
+    ...CATEGORIES.map((c) => [`Rules: ${c.title}`, () => rulesView(c.id)]),
+    ...savedSessions.map(({ name }) => [`Open saved: ${name}`, async () => { await invoke('saved_open', { name }); await refresh(); }]),
+  ];
+  const input = el('input', { type: 'search', placeholder: 'Type a command', spellcheck: false, ariaLabel: 'Command' });
+  const list = el('div', { className: 'palette-list' });
+  let shown = [];
+  let at = 0;
+  const draw = () => {
+    const q = input.value.trim().toLowerCase();
+    shown = actions.filter(([label]) => label.toLowerCase().includes(q));
+    at = Math.min(at, Math.max(shown.length - 1, 0));
+    list.replaceChildren(...shown.map(([label], i) => button(label, () => go(i), { className: `source${i === at ? ' active' : ''}` })));
+  };
+  const go = (i) => { const action = shown[i]?.[1]; if (!action) return; $('sheet').close(); run(action)(); };
+  input.oninput = () => { at = 0; draw(); };
+  input.onkeydown = (e) => {
+    if (e.key === 'ArrowDown') at = Math.min(at + 1, shown.length - 1);
+    else if (e.key === 'ArrowUp') at = Math.max(at - 1, 0);
+    else if (e.key === 'Enter') return go(at);
+    else return;
+    e.preventDefault();
+    draw();
+  };
+  sheet('Command palette', input, list);
+  draw();
+  input.focus();
+}
+
 window.__menu = run((id) => {
   if (id === 'filters') return toggleBar();
   if ($('sheet').open) $('sheet').close();
@@ -2109,6 +2172,7 @@ document.onkeydown = run(async (e) => {
     picked = new Set(visible().map((f) => f.id));
     return paint();
   }
+  if (e.metaKey && e.shiftKey && key === 'p') { e.preventDefault(); return commandPalette(); }
   const command = { k: clear, n: () => composer(), f: () => $('search').focus() }[e.key];
   if (e.metaKey && command) {
     e.preventDefault();

@@ -29,6 +29,43 @@ impl Scope {
             || (self.subpaths && matches(&format!("{}/*", pattern.trim_end_matches(['/', '*'])), url))
     }
 
+    /// Why `url` is not matched, in plain words; `None` when it is.
+    pub fn why_not(&self, pattern: &str, method: &str, url: &str) -> Option<String> {
+        if self.hit(pattern, method, url) {
+            return None;
+        }
+        if !self.method.is_empty() && !self.method.eq_ignore_ascii_case(method) {
+            return Some(format!("The method is {method}, but the rule only applies to {}.", self.method.to_uppercase()));
+        }
+        if self.regex {
+            return Some("The regular expression finds no match in this URL. It is case-insensitive and tested against the full URL.".into());
+        }
+        let split = |u: &str| match u.split_once("://") {
+            Some((scheme, rest)) => (Some(scheme.to_ascii_lowercase()), rest.to_string()),
+            None => (None, u.to_string()),
+        };
+        let (rule_scheme, rule_rest) = split(pattern);
+        let (url_scheme, url_rest) = split(url);
+        if let (Some(a), Some(b)) = (&rule_scheme, &url_scheme)
+            && !glob(a, b)
+        {
+            return Some(format!("The scheme differs: the rule uses {a}, the URL uses {b}."));
+        }
+        let host_of = |r: &str| r.split(['/', '?']).next().unwrap_or_default().to_string();
+        let (rule_host, url_host) = (host_of(&rule_rest), host_of(&url_rest));
+        let strip = |h: &str| h.trim_end_matches(":443").trim_end_matches(":80").to_ascii_lowercase();
+        if !glob(&strip(&rule_host), &strip(&url_host)) {
+            return Some(format!("The host differs: the rule expects {rule_host}, the URL has {url_host}."));
+        }
+        let (rule_path, url_path) = (&rule_rest[rule_host.len()..], &url_rest[url_host.len()..]);
+        Some(format!(
+            "The path differs: the rule expects {}, the URL has {}. Use * for the changing part{}.",
+            if rule_path.is_empty() { "/" } else { rule_path },
+            if url_path.is_empty() { "/" } else { url_path },
+            if self.subpaths { "" } else { ", or tick Include all subpaths" }
+        ))
+    }
+
     pub fn check(&self, pattern: &str) -> Result<(), String> {
         if self.regex && compile(pattern).is_none() {
             return Err(format!("invalid regular expression: {pattern}"));
@@ -247,7 +284,7 @@ fn glob(pattern: &str, value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{matches, Rules};
+    use super::{matches, Rules, Scope};
 
     #[test]
     fn globs() {
@@ -293,6 +330,17 @@ mod tests {
         assert_eq!(headers, vec![("X-A".to_string(), "1".to_string())]);
         let (status, headers, _) = parse_message("{\"a\":1}");
         assert_eq!((status, headers[0].1.as_str()), (200, "application/json"));
+    }
+
+    #[test]
+    fn explains_why_a_url_does_not_match() {
+        let post = Scope { method: "POST".into(), ..Scope::default() };
+        assert!(post.why_not("https://a.io/x", "GET", "https://a.io/x").unwrap().contains("only applies to POST"));
+        let any = Scope::default();
+        assert!(any.why_not("https://a.io/x", "GET", "http://a.io/x").unwrap().contains("scheme"));
+        assert!(any.why_not("https://a.io/x", "GET", "https://b.io/x").unwrap().contains("host"));
+        assert!(any.why_not("https://a.io/x", "GET", "https://a.io/y").unwrap().contains("path"));
+        assert!(any.why_not("https://a.io/x", "GET", "https://a.io:443/x").is_none());
     }
 
     #[test]

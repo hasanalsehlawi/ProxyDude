@@ -467,3 +467,24 @@ button { white-space: nowrap; }
 .feature.off { opacity: .5; }
 .rules-tab.muted { color: var(--dim); }
 .rules-tab .offtag { background: var(--hover); border-radius: 8px; padding: 0 6px; }
+
+.split { display: flex; gap: 14px; align-items: flex-start; }
+.split-list { flex: 0 0 260px; min-width: 0; }
+.split-list .rule { flex-wrap: wrap; }
+.split-editor { flex: 1; min-width: 0; border-left: 1px solid var(--line); padding-left: 14px; }
+.split-editor .ed-title { margin-top: 0; }
+.rule.current { outline: 1px solid var(--accent); }
+.palette-list { display: flex; flex-direction: column; gap: 2px; max-height: 320px; overflow: auto; margin-top: 8px; }
+.verdict.no { white-space: normal; }
+
+dialog.wide { width: min(1080px, 96vw); }
+.rules nav, .rules-nav { flex-shrink: 0; }
+.split-list { flex: 0 0 230px; }
+.split-list .rule { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.split-list .rule .rtext { flex: 1 1 100%; order: 5; min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
+.split-list .rule button { margin-left: 0; }
+.split-list .rule .rmethod, .split-list .rule .switch { order: 1; }
+.split-list .rule button { order: 6; }
+.trial { flex-wrap: wrap; }
+.trial .verdict { flex: 1 1 100%; }
+.split-list .rule-bar { flex-wrap: wrap; } .split-list .rule-search { flex: 1 1 100%; }
