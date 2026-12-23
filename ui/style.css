@@ -519,16 +519,3 @@ header { height: 40px; }
 .tool.labeled { height: auto; padding: 4px 12px 4px 10px; gap: 6px; font-size: 12px; line-height: 16px; }
 .tool.labeled svg { width: 13px; height: 13px; }
 header .pill, header .tool.labeled { box-sizing: border-box; height: 26px; min-height: 26px; padding-top: 0; padding-bottom: 0; line-height: 1; }
-
-/* Compose | Clean: one pill split in two */
-.seg { display: inline-flex; align-items: stretch; box-sizing: border-box; height: 26px; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--bg) 60%, transparent); }
-.seg-btn { display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 12px; margin: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--text); font-size: 12px; font-weight: 600; line-height: 1; transition: background .12s, color .12s; }
-.seg-btn svg { width: 13px; height: 13px; color: var(--dim); transition: color .12s; }
-.seg-btn + .seg-btn { border-left: 1px solid var(--line); }
-.seg-btn:hover { background: var(--hover); }
-#compose.seg-btn:hover svg { color: var(--accent); }
-#clear.seg-btn:hover { color: #ff453a; background: color-mix(in srgb, #ff453a 12%, transparent); }
-#clear.seg-btn:hover svg { color: #ff453a; }
-.seg-btn:active { filter: brightness(.9); }
-header .bar { gap: 8px; }
-button.danger:not(.menu *) { background: #ff453a; border-color: #ff453a; color: #fff; }
