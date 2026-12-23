@@ -213,6 +213,8 @@ const favMatchOf = (src, f) => {
 };
 
 const inSource = (f, src = source) => {
+  if (src.startsWith('file:')) return f.origin === src.slice(5);
+  if (f.origin) return false;
   if (src === 'all') return true;
   const [base, host] = src.split('\t');
   if (host !== undefined && parseUrl(f.url).hostname !== host) return false;
@@ -289,7 +291,12 @@ function renderSidebar() {
     entry.hosts.set(host, (entry.hosts.get(host) ?? 0) + 1);
     map.set(key, entry);
   };
+  const opened = new Map();
   for (const f of flows) {
+    if (f.origin) {
+      opened.set(f.origin, (opened.get(f.origin) ?? 0) + 1);
+      continue;
+    }
     const host = parseUrl(f.url).hostname;
     note(groups.host, host, host, f.method === 'CONNECT');
     if (f.app) note(isDevice(f.app) ? groups.device : groups.app, f.app, host, false);
@@ -379,7 +386,7 @@ function renderSidebar() {
     return [head,
       subhead('Pinned', !pinShut, () => { collapsed.Pinned = !pinShut; saveSide(); renderSidebar(); }, favs.length || ''),
       ...(pinShut ? [] : favs.length ? favs.map(({ kind, value }) => {
-        const total = flows.filter((f) => favKey(f, kind) === value).length;
+        const total = flows.filter((f) => !f.origin && favKey(f, kind) === value).length;
         const node = item(`fav:${kind}:${value}`, `${kind === 'host' ? '📌' : '★'} ${value}`, total, false);
         node.oncontextmenu = (e) => {
           e.preventDefault();
@@ -407,8 +414,31 @@ function renderSidebar() {
         return node;
       }) : [hint('Right-click traffic and choose Save to Favorites.')])];
   })();
-  $('sidebar').replaceChildren(item('all', 'All traffic', flows.length), ...favItems,
-    ...section('Remote devices', 'device'), ...section('Apps', 'app'), ...section('Domains', 'host'));
+  if (source.startsWith('file:') && !opened.has(source.slice(5))) source = 'all';
+  const fileItems = !opened.size ? [] : (() => {
+    const names = [...opened].filter(([name]) => !q || has(name)).sort(([a], [b]) => a.localeCompare(b));
+    if (!names.length) return [];
+    const shut = !q && collapsed.Opened;
+    const head = button('', () => { collapsed.Opened = !shut; saveSide(); renderSidebar(); }, { className: `section${shut ? '' : ' open'}`, ariaExpanded: String(!shut) });
+    head.append(el('i', { className: 'chev-s' }), el('span', { textContent: 'Opened files' }), el('small', { textContent: names.length }));
+    return [head, ...(shut ? [] : names.map(([name, count]) => {
+      const node = item(`file:${name}`, name, count, false);
+      node.oncontextmenu = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openMenu(e.clientX, e.clientY, {}, [['Close file', async () => {
+          for (const f of flows.filter((x) => x.origin === name)) await invoke('delete_flow', { id: f.id });
+          picked = new Set();
+          selected = detail = null;
+          inspector();
+          await refresh();
+        }, { danger: true }]]);
+      };
+      return node;
+    }))];
+  })();
+  $('sidebar').replaceChildren(item('all', 'All traffic', flows.filter((f) => !f.origin).length), ...favItems,
+    ...section('Remote devices', 'device'), ...section('Apps', 'app'), ...section('Domains', 'host'), ...fileItems);
 }
 
 $('sidefilter').oninput = () => {

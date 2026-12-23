@@ -61,6 +61,9 @@ pub struct Flow {
     /// What changed the request or response: Mock, Map Local, Script...
     pub edits: Vec<String>,
     pub comment: String,
+    /// File name this request was opened from; empty for live traffic.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub origin: String,
     /// GraphQL operation name.
     pub gql: Option<String>,
 }

@@ -158,7 +158,7 @@ fn summary(f: &Flow) -> Value {
             "size": f.size, "duration": f.duration, "state": f.state, "messages": f.messages.len(), "app": f.app, "color": f.color,
             "type": flow::header(&f.res_headers, "content-type"),
             "reqSize": f.req_size, "resSize": f.res_size, "reqWire": f.req_body.len(),
-            "latency": f.latency, "reqMs": f.req_ms, "edits": f.edits, "comment": f.comment, "gql": f.gql })
+            "latency": f.latency, "reqMs": f.req_ms, "edits": f.edits, "comment": f.comment, "gql": f.gql, "origin": f.origin })
 }
 
 impl Engine {
@@ -608,7 +608,9 @@ impl Engine {
         if flows.is_empty() {
             return Err("No requests were found in this file.".into());
         }
+        let origin = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         for mut flow in flows {
+            flow.origin.clone_from(&origin);
             if matches!(flow.state, State::Paused | State::Pending) {
                 flow.state = State::Error;
             }
