@@ -447,3 +447,10 @@ th.ghost .grip { display: none; }
 .code { display: flex; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); overflow: hidden; height: 220px; }
 .code .gutter { margin: 0; padding: 8px 8px 8px 10px; min-width: 38px; text-align: right; color: var(--dim); font: 12px/1.5 var(--mono); overflow: hidden; background: color-mix(in srgb, var(--panel) 70%, transparent); user-select: none; }
 .code .codearea { flex: 1; min-width: 0; margin: 0; padding: 8px; border: 0; border-radius: 0; background: none; font: 12px/1.5 var(--mono); resize: none; white-space: pre; overflow: auto; outline: none; }
+
+.subhead { display: flex; align-items: center; gap: 6px; width: 100%; padding: 3px 8px 3px 18px; border: 0; background: none; box-shadow: none; color: var(--dim); font-size: 11px; text-align: left; }
+.subhead small { margin-left: auto; }
+.subhead.open .chev-s { transform: rotate(90deg); }
+.source.saved { padding-left: 30px; }
+.sidehint { margin: 2px 12px 6px 30px; color: var(--dim); font-size: 11px; line-height: 1.4; }
+.sidelink { margin: 0 12px 8px 30px; border: 0; background: none; box-shadow: none; color: var(--accent); padding: 0; text-align: left; }

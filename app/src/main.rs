@@ -89,6 +89,52 @@ async fn save_session(app: AppHandle, core: Core<'_>) -> Result<(), String> {
     }
 }
 
+/// Sessions kept inside the app, listed under Favorites > Saved. The user only chooses a name.
+fn saved_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    use std::os::unix::fs::DirBuilderExt;
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("saved");
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+fn saved_file(app: &AppHandle, name: &str) -> Result<std::path::PathBuf, String> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 60 || name.starts_with('.') || !name.chars().all(|c| c.is_alphanumeric() || " ._-".contains(c)) {
+        return Err("use letters, numbers, spaces, dots, dashes and underscores (up to 60)".into());
+    }
+    Ok(saved_dir(app)?.join(format!("{name}.proxydude")))
+}
+
+#[tauri::command]
+fn saved_list(app: AppHandle) -> Result<Vec<Value>, String> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(saved_dir(&app)?).map_err(|e| e.to_string())?.flatten() {
+        let path = entry.path();
+        let (Some(stem), Ok(meta)) = (path.file_stem().and_then(|s| s.to_str()), entry.metadata()) else { continue };
+        if path.extension().is_some_and(|e| e == "proxydude") {
+            let modified = meta.modified().ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+            found.push(json!({ "name": stem, "size": meta.len(), "modified": modified }));
+        }
+    }
+    found.sort_by_key(|v| std::cmp::Reverse(v["modified"].as_u64()));
+    Ok(found)
+}
+
+#[tauri::command]
+fn saved_add(app: AppHandle, core: Core, name: String, ids: Option<Vec<u64>>) -> Result<(), String> {
+    core.export(&saved_file(&app, &name)?, ids.as_deref())
+}
+
+#[tauri::command]
+fn saved_open(app: AppHandle, core: Core, name: String) -> Result<(), String> {
+    core.import(&saved_file(&app, &name)?)
+}
+
+#[tauri::command]
+fn saved_delete(app: AppHandle, name: String) -> Result<(), String> {
+    std::fs::remove_file(saved_file(&app, &name)?).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn test_rule(pattern: String, regex: bool, subpaths: bool, method: String, sample_method: String, sample_url: String) -> Result<bool, String> {
     let scope = proxydude_core::rules::Scope { method, regex, subpaths, ..Default::default() };
@@ -278,6 +324,10 @@ fn main() {
             save_session,
             open_session,
             test_rule,
+            saved_list,
+            saved_add,
+            saved_open,
+            saved_delete,
             pick_path,
             status,
             set_lan,

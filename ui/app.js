@@ -256,6 +256,29 @@ const saveSide = () => {
   localStorage.setItem('sideOpen', JSON.stringify(opened));
 };
 let sideQuery = '';
+let savedSessions = [];
+async function loadSaved() {
+  savedSessions = await invoke('saved_list').catch(() => []);
+  renderSidebar();
+}
+function saveFavoriteSheet(ids) {
+  const name = field('Name', `Session ${new Date().toLocaleString().replace(/[/:,]/g, '-')}`);
+  const save = async () => {
+    try {
+      await invoke('saved_add', { name: name.input.value, ids });
+      $('sheet').close();
+      await loadSaved();
+      notify('Saved to Favorites');
+    } catch (e) {
+      error.textContent = e.message ?? String(e);
+    }
+  };
+  const error = el('div', { className: 'error' });
+  name.input.onkeydown = (e) => { if (e.key === 'Enter') save(); };
+  sheet('Save to Favorites', name.node, error, el('div', { className: 'actions' }, button('Save', save, { className: 'primary' })));
+  name.input.focus();
+  name.input.select();
+}
 
 function renderSidebar() {
   const groups = { host: new Map(), app: new Map(), device: new Map() };
@@ -282,7 +305,11 @@ function renderSidebar() {
       e.preventDefault();
       const ids = flows.filter((f) => inSource(f, key)).map((f) => f.id);
       const what = key.includes('\t') ? `${label} on ${key.split('\t')[0].split(':').slice(1).join(':')}` : label;
+      const host = key.startsWith('host:') ? key.slice(5) : null;
       openMenu(e.clientX, e.clientY, {}, [
+        ...(host ? [[isFav('host', host) ? 'Unpin from Favorites' : 'Pin to Favorites', () => toggleFav('host', host), {}]] : []),
+        [`Save ${what} to Favorites…`, () => saveFavoriteSheet(ids), { disabled: !ids.length }],
+        '---',
         [`Export ${what} as HAR…`, () => invoke('export_flows', { ids, session: false }), { disabled: !ids.length }],
         [`Export ${what} as ProxyDude session…`, () => invoke('export_flows', { ids, session: true }), { disabled: !ids.length }],
       ]);
@@ -313,7 +340,7 @@ function renderSidebar() {
     const entries = [...groups[kind]]
       .filter(([name, e]) => !q || has(name) || (kind !== 'host' && [...e.hosts.keys()].some(has)))
       .sort(([a], [b]) => a.localeCompare(b));
-    if (!entries.length) return [];
+    if (!entries.length && (q || kind !== 'device')) return [];
     const shut = !q && collapsed[title];
     const head = button('', () => {
       collapsed[title] = !shut;
@@ -321,34 +348,67 @@ function renderSidebar() {
       renderSidebar();
     }, { className: `section${shut ? '' : ' open'}`, ariaExpanded: String(!shut) });
     head.append(el('i', { className: 'chev-s' }), el('span', { textContent: title }), el('small', { textContent: entries.length }));
+    if (!entries.length) {
+      return [head, ...(shut ? [] : [el('p', { className: 'sidehint', textContent: 'No devices yet. Phones and tablets that use this proxy appear here, by IP, with the domains they connect to.' }),
+        button('Connect a device…', () => wizard(), { className: 'sidelink' })])];
+    }
     return [head, ...(shut ? [] : entries.map(([name, e]) =>
       kind === 'host' ? item(`host:${name}`, name, e.count, e.tunnel) : parent(kind, name, e)))];
   };
 
   const favs = favorites.filter(({ value }) => !q || has(value));
-  const favItems = favs.length
-    ? (() => {
-        const shut = !q && collapsed.Favorites;
-        const head = button('', () => {
-          collapsed.Favorites = !shut;
-          saveSide();
-          renderSidebar();
-        }, { className: `section${shut ? '' : ' open'}`, ariaExpanded: String(!shut) });
-        head.append(el('i', { className: 'chev-s' }), el('span', { textContent: 'Favorites' }), el('small', { textContent: favs.length }));
-        return [head, ...(shut ? [] : favs.map(({ kind, value }) => {
-          const total = flows.filter((f) => favKey(f, kind) === value).length;
-          const node = item(`fav:${kind}:${value}`, `★ ${value}`, total, false);
-          node.oncontextmenu = (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            openMenu(e.clientX, e.clientY, {}, [['Remove from Favorites', () => toggleFav(kind, value)]]);
-          };
-          return node;
-        }))];
-      })()
-    : [];
+  const saved = savedSessions.filter(({ name }) => !q || has(name));
+  const subhead = (title, open, toggle, count) => {
+    const node = button('', toggle, { className: `subhead${open ? ' open' : ''}`, ariaExpanded: String(open) });
+    node.append(el('i', { className: 'chev-s' }), el('span', { textContent: title }), el('small', { textContent: count }));
+    return node;
+  };
+  const favItems = (() => {
+    if (q && !favs.length && !saved.length) return [];
+    const shut = !q && collapsed.Favorites;
+    const head = button('', () => {
+      collapsed.Favorites = !shut;
+      saveSide();
+      renderSidebar();
+    }, { className: `section${shut ? '' : ' open'}`, ariaExpanded: String(!shut) });
+    head.append(el('i', { className: 'chev-s' }), el('span', { textContent: 'Favorites' }), el('small', { textContent: favs.length + saved.length || '' }));
+    if (shut) return [head];
+    const pinShut = !q && collapsed.Pinned;
+    const savedShut = !q && collapsed.Saved;
+    const hint = (text) => el('p', { className: 'sidehint', textContent: text });
+    return [head,
+      subhead('Pinned', !pinShut, () => { collapsed.Pinned = !pinShut; saveSide(); renderSidebar(); }, favs.length || ''),
+      ...(pinShut ? [] : favs.length ? favs.map(({ kind, value }) => {
+        const total = flows.filter((f) => favKey(f, kind) === value).length;
+        const node = item(`fav:${kind}:${value}`, `${kind === 'host' ? '📌' : '★'} ${value}`, total, false);
+        node.oncontextmenu = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openMenu(e.clientX, e.clientY, {}, [['Remove from Favorites', () => toggleFav(kind, value)]]);
+        };
+        return node;
+      }) : [hint('Right-click a domain and choose Pin to Favorites.')]),
+      subhead('Saved', !savedShut, () => { collapsed.Saved = !savedShut; saveSide(); renderSidebar(); }, saved.length || ''),
+      ...(savedShut ? [] : saved.length ? saved.map(({ name }) => {
+        const node = button('', async () => {
+          await invoke('saved_open', { name });
+          await refresh();
+          notify(`Opened ${name}`);
+        }, { className: 'source saved', title: `Open ${name} (adds its requests to the list)` });
+        node.append(el('span', { textContent: `🗂 ${name}` }));
+        node.oncontextmenu = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openMenu(e.clientX, e.clientY, {}, [
+            ['Open', async () => { await invoke('saved_open', { name }); await refresh(); notify(`Opened ${name}`); }, {}],
+            ['Delete', async () => { await invoke('saved_delete', { name }); await loadSaved(); }, { danger: true }],
+          ]);
+        };
+        return node;
+      }) : [hint('Right-click traffic and choose Save to Favorites.')])];
+  })();
   $('sidebar').replaceChildren(item('all', 'All traffic', flows.length), ...favItems,
-    ...section('Devices', 'device'), ...section('Apps', 'app'), ...section('Domains', 'host'));
+    ...section('Remote devices', 'device'), ...section('Apps', 'app'), ...section('Domains', 'host'));
 }
 
 $('sidefilter').oninput = () => {
@@ -2058,6 +2118,7 @@ $('splitter').onpointerdown = (down) => {
 
 render();
 inspector();
+run(loadSaved)();
 const lanChoice = () => (['on', 'off'].includes(localStorage.getItem('lanChoice')) ? localStorage.getItem('lanChoice') : 'ask');
 run(async () => {
   const { lan, lanRemembered } = await showStatus();
