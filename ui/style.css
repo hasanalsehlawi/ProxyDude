@@ -488,3 +488,8 @@ dialog.wide { width: min(1080px, 96vw); }
 .trial { flex-wrap: wrap; }
 .trial .verdict { flex: 1 1 100%; }
 .split-list .rule-bar { flex-wrap: wrap; } .split-list .rule-search { flex: 1 1 100%; }
+
+svg { stroke-width: 1.75; }
+.menu button .ic { display: inline-flex; justify-content: center; }
+.menu button .ic svg { width: 15px; height: 15px; }
+.filterbtn svg { stroke-width: 1.9; }

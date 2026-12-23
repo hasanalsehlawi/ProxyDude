@@ -28,6 +28,21 @@ function notify(text) {
   noticeTimer = setTimeout(() => ($('notice').textContent = ''), 4000);
 }
 
+// Lucide icons (ISC licence), static markup only.
+const ICONS = {
+"pin": "<path d=\"M12 17v5\"/> <path d=\"M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z\"/>",
+"crosshair": "<circle cx=\"12\" cy=\"12\" r=\"10\"/> <line x1=\"22\" x2=\"18\" y1=\"12\" y2=\"12\"/> <line x1=\"6\" x2=\"2\" y1=\"12\" y2=\"12\"/> <line x1=\"12\" x2=\"12\" y1=\"6\" y2=\"2\"/> <line x1=\"12\" x2=\"12\" y1=\"22\" y2=\"18\"/>",
+"external-link": "<path d=\"M15 3h6v6\"/> <path d=\"M10 14 21 3\"/> <path d=\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\"/>",
+"message-square-text": "<path d=\"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z\"/> <path d=\"M13 8H7\"/> <path d=\"M17 12H7\"/>",
+"copy": "<rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/> <path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/>",
+"settings": "<path d=\"M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z\"/> <circle cx=\"12\" cy=\"12\" r=\"3\"/>",
+"trash-2": "<path d=\"M3 6h18\"/> <path d=\"M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6\"/> <path d=\"M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2\"/> <line x1=\"10\" x2=\"10\" y1=\"11\" y2=\"17\"/> <line x1=\"14\" x2=\"14\" y1=\"11\" y2=\"17\"/>",
+"repeat-2": "<path d=\"m2 9 3-3 3 3\"/> <path d=\"M13 18H7a2 2 0 0 1-2-2V6\"/> <path d=\"m22 15-3 3-3-3\"/> <path d=\"M11 6h6a2 2 0 0 1 2 2v10\"/>"
+};
+const icon = (name) => {
+  const svg = new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`, 'image/svg+xml').documentElement;
+  return document.importNode(svg, true);
+};
 const run = (action) => async (...args) => {
   try {
     await action(...args);
@@ -387,7 +402,7 @@ function renderSidebar() {
       subhead('Pinned', !pinShut, () => { collapsed.Pinned = !pinShut; saveSide(); renderSidebar(); }, favs.length || ''),
       ...(pinShut ? [] : favs.length ? favs.map(({ kind, value }) => {
         const total = flows.filter((f) => !f.origin && favKey(f, kind) === value).length;
-        const node = item(`fav:${kind}:${value}`, `${kind === 'host' ? '📌' : '★'} ${value}`, total, false);
+        const node = item(`fav:${kind}:${value}`, value, total, false);
         node.oncontextmenu = (e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -402,7 +417,7 @@ function renderSidebar() {
           await refresh();
           notify(`Opened ${name}`);
         }, { className: 'source saved', title: `Open ${name} (adds its requests to the list)` });
-        node.append(el('span', { textContent: `🗂 ${name}` }));
+        node.append(el('span', { textContent: name }));
         node.oncontextmenu = (e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -1870,7 +1885,7 @@ function multiMenu(cell, rules) {
   const tool = (label, action, disabled) => [label, action, { disabled }];
   const f = rows[0];
   return [
-    [one ? 'Copy URL' : `Copy ${n} URLs`, copyUrls, { icon: '⧉', shortcut: '⌘C', disabled: !reqs.length }],
+    [one ? 'Copy URL' : `Copy ${n} URLs`, copyUrls, { icon: 'copy', shortcut: '⌘C', disabled: !reqs.length }],
     ['Copy cURL', async () => copy(GENERATORS.cURL(await invoke('detail', { id: f.id })), 'cURL command'), { shortcut: '⇧⌘C', disabled: !one || f.method === 'CONNECT' }],
     ['Copy Cell Value', () => copy(rows.map((r) => cellText(cell, r)).join('\n'), 'value'), { disabled: !cell }],
     ['Copy as', null, { submenu: [
@@ -1879,17 +1894,17 @@ function multiMenu(cell, rules) {
       ['Markdown Table', () => copy(table(rows, true), 'Markdown table'), {}],
       ['CSV', () => copy(table(rows, false), 'CSV'), {}]] }],
     '---',
-    [one ? 'Repeat' : `Repeat ${n} selected Requests`, repeatChosen, { icon: '↻', shortcut: '⌘↩', disabled: !reqs.length }],
+    [one ? 'Repeat' : `Repeat ${n} selected Requests`, repeatChosen, { icon: 'repeat-2', shortcut: '⌘↩', disabled: !reqs.length }],
     ['Edit and Repeat…', () => composer({ method: f.method, url: f.url, headers: detail?.reqHeaders ?? [], body: detail?.reqBody, response: detail, from: f.id }), { shortcut: '⌥⌘↩', disabled: !one || f.method === 'CONNECT' || detail?.id !== f.id }],
     '---',
     [rows.every((r) => pinned.has(r.id)) ? 'Unpin' : 'Pin', () => {
       const unpin = rows.every((r) => pinned.has(r.id));
       for (const r of rows) unpin ? pinned.delete(r.id) : pinned.add(r.id);
       render();
-    }, { icon: '⌖' }],
+    }, { icon: 'pin' }],
     [`Save ${noun}…`, () => exportChosen(true), { shortcut: '⇧⌘S' }],
     '---',
-    ['Tools', null, { icon: '⚒', submenu: [
+    ['Tools', null, { icon: 'settings', submenu: [
       tool('Mock This Endpoint…', () => mockSheet(f), !one || f.method === 'CONNECT'),
       tool('Map Remote…', () => remoteSheet(f), !one || f.method === 'CONNECT'),
       tool('Set Breakpoint', async () => {
@@ -1903,7 +1918,7 @@ function multiMenu(cell, rules) {
       tool('Highlight All Matching…', () => highlightSheet(f), !one || f.method === 'CONNECT'),
       tool(n === 2 ? 'Diff the 2 Requests' : 'Diff (select 2 requests)', () => diffView(rows[0].id, rows[1].id), n !== 2)] }],
     '---',
-    ['Add Comment…', commentChosen, { icon: '✎', shortcut: '⌘L' }],
+    ['Add Comment…', commentChosen, { icon: 'message-square-text', shortcut: '⌘L' }],
     ['Highlight', null, { submenu: [
       ...COLORS.map((c) => [c[0].toUpperCase() + c.slice(1), async () => {
         for (const r of rows) await invoke('set_color', { id: r.id, color: c });
@@ -1915,7 +1930,7 @@ function multiMenu(cell, rules) {
         await refresh();
       }, {}]] }],
     '---',
-    ['Export', null, { icon: '⇪', submenu: [
+    ['Export', null, { icon: 'external-link', submenu: [
       [`${noun} as HAR…`, () => exportChosen(false), {}],
       [`${noun} as ProxyDude session…`, () => exportChosen(true), {}]] }],
     '---',
@@ -1924,7 +1939,7 @@ function multiMenu(cell, rules) {
       notify('SSL proxying disabled');
     }, { disabled: !ssl.length }],
     '---',
-    ['Delete', deleteChosen, { icon: '🗑', shortcut: '⌫', danger: true }],
+    ['Delete', deleteChosen, { icon: 'trash-2', shortcut: '⌫', danger: true }],
   ];
 }
 
@@ -1986,7 +2001,7 @@ function menuItems(f) {
 
 /** Label with an optional icon on the left and shortcut hint on the right. */
 const content = (label, o) => [
-  o.icon || o.dot ? el('i', { className: `ic${o.dot ? ` dotc ${o.dot}` : ''}`, textContent: o.dot ? '●' : o.icon }) : null,
+  o.icon || o.dot ? el('i', { className: `ic${o.dot ? ` dotc ${o.dot}` : ''}`, ...(o.dot ? { textContent: '●' } : {}) }, ...(o.dot ? [] : [icon(o.icon)])) : null,
   el('span', { className: 'lb', textContent: label }),
   o.shortcut ? el('kbd', { textContent: o.shortcut }) : null,
 ].filter(Boolean);

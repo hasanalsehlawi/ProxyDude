@@ -10,12 +10,12 @@
   <header data-tauri-drag-region>
     <strong class="name" data-tauri-drag-region>ProxyDude</strong>
     <div class="bar" data-tauri-drag-region>
-      <button id="compose" class="tool icon" title="Compose a request (⌘N)" aria-label="Compose a request (⌘N)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L20 8l-4-4L4 16zM14 6l4 4"/></svg></button>
+      <button id="compose" class="tool icon" title="Compose a request (⌘N)" aria-label="Compose a request (⌘N)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/> <path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg></button>
       <button id="address" class="pill" title="Proxy status. Click for address, port and device setup" aria-haspopup="dialog"><i id="dot"></i><span class="pname">ProxyDude</span><span class="psep">·</span><span class="plisten">Listening on</span><code></code></button>
-      <button id="clear" class="tool icon" title="Clear (⌘K)" aria-label="Clear (⌘K)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
+      <button id="clear" class="tool icon" title="Clear (⌘K)" aria-label="Clear (⌘K)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/> <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/> <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/> <line x1="10" x2="10" y1="11" y2="17"/> <line x1="14" x2="14" y1="11" y2="17"/></svg></button>
     </div>
     <div class="tools">
-    <button id="settings" class="tool icon" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.500a3.500 3.500 0 100 7 3.500 3.500 0 000-7zM19 12l2-1-1.500-3-2.200.6-1.300-1.300.6-2.200-3-1.500-1 2h-2l-1-2-3 1.500.6 2.200L6.800 8.600 4.500 8 3 11l2 1v2l-2 1 1.500 3 2.200-.6 1.300 1.300-.6 2.200 3 1.500 1-2h2l1 2 3-1.500-.6-2.200 1.300-1.300 2.200.6L21 15l-2-1z"/></svg></button>
+    <button id="settings" class="tool icon" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/> <circle cx="12" cy="12" r="3"/></svg></button>
     </div>
   </header>
   <div id="app">
@@ -23,8 +23,8 @@
     <main>
       <div class="filters">
         <div id="chips" role="tablist"></div>
-        <button id="filters" class="tool filterbtn" title="Show filters (⌥⌘F)" aria-label="Show filters" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v6l-4 2v-8z"/></svg><span>Filters</span><b id="fcount" hidden></b></button>
-        <label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg><input id="search" type="search" placeholder="Filter URL, headers, body (⌘F)" aria-label="Filter"></label>
+        <button id="filters" class="tool filterbtn" title="Show filters (⌥⌘F)" aria-label="Show filters" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/> <path d="M7 12h10"/> <path d="M10 18h4"/></svg><span>Filters</span><b id="fcount" hidden></b></button>
+        <label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/> <path d="m21 21-4.3-4.3"/></svg><input id="search" type="search" placeholder="Filter URL, headers, body (⌘F)" aria-label="Filter"></label>
       </div>
       <div id="fbar" hidden></div>
       <section id="list">
@@ -32,7 +32,7 @@
           <thead><tr id="head"></tr></thead>
           <tbody id="flows"></tbody>
         </table>
-        <div id="empty"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M2 12h3M19 12h3M12 2v3M12 19v3"/></svg><strong>No traffic yet</strong><span>Turn on System proxy, or point a client at the address above.</span></div>
+        <div id="empty"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/> <line x1="22" x2="18" y1="12" y2="12"/> <line x1="6" x2="2" y1="12" y2="12"/> <line x1="12" x2="12" y1="6" y2="2"/> <line x1="12" x2="12" y1="22" y2="18"/></svg><strong>No traffic yet</strong><span>Turn on System proxy, or point a client at the address above.</span></div>
       </section>
       <div id="splitter" role="separator" aria-orientation="horizontal"></div>
       <section id="inspector"></section>
