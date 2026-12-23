@@ -4,6 +4,14 @@
 
 Open-source macOS HTTP/HTTPS debugging proxy. Rust core (hudsucker, hyper, rustls) in a Tauri app. Licensed under [MIT](LICENSE).
 
+## Screenshots
+
+The screenshots use made-up traffic (example.com hosts, documentation-range IPs).
+
+![Traffic list](docs/traffic.png)
+![Inspector with JSON tree](docs/inspector.png)
+![Rules](docs/rules.png)
+
 ## Build
 
 Needs Rust and the Xcode Command Line Tools.
