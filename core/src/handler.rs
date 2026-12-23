@@ -513,7 +513,7 @@ impl Handler {
             format!("https://{authority}/"),
         ];
         let blocked = urls.iter().any(|u| any(&rules.block, u));
-        if !blocked && any(&rules.ssl_hosts, host) {
+        if !blocked && rules.ssl_on(host) {
             return req.into();
         }
         let visible =
@@ -558,7 +558,7 @@ impl Handler {
         let stops: Vec<_> = rules
             .breakpoints
             .iter()
-            .filter(|b| matches(&b.pattern, &url))
+            .filter(|b| b.enabled && matches(&b.pattern, &url))
             .collect();
         self.response_breakpoint = stops.iter().any(|b| b.response);
         let (mut parts, mut body) = req.into_parts();
@@ -605,7 +605,7 @@ impl Handler {
         self.sent = (parts.method.to_string(), parts.uri.to_string());
 
         let url = parts.uri.to_string();
-        if let Some(mock) = rules.mocks.iter().find(|m| matches(&m.pattern, &url)) {
+        if let Some(mock) = rules.mocks.iter().find(|m| m.enabled && matches(&m.pattern, &url)) {
             store.update(id, |f| f.edits.push("Mock".into()));
             let sent = read_all(body).await?;
             store.update(id, |f| f.set_req_body(sent));
@@ -620,7 +620,7 @@ impl Handler {
             *response.headers_mut() = headers;
             return Ok(self.response(response).await.into());
         }
-        if let Some(rule) = rules.map_local.iter().find(|r| matches(&r.pattern, &url)) {
+        if let Some(rule) = rules.map_local.iter().find(|r| r.enabled && matches(&r.pattern, &url)) {
             store.update(id, |f| f.edits.push("Map Local".into()));
             let sent = read_all(body).await?;
             store.update(id, |f| f.set_req_body(sent));
@@ -630,7 +630,7 @@ impl Handler {
             let response = reply(StatusCode::OK, content_type(&rule.file), file);
             return Ok(self.response(response).await.into());
         }
-        if let Some(rule) = rules.map_remote.iter().find(|r| matches(&r.pattern, &url)) {
+        if let Some(rule) = rules.map_remote.iter().find(|r| r.enabled && matches(&r.pattern, &url)) {
             parts.uri = map_remote(&parts.uri, &rule.target)?;
             store.update(id, |f| f.edits.push("Map Remote".into()));
             parts.headers.remove(HOST);

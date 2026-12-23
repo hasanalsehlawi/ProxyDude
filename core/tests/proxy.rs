@@ -142,14 +142,17 @@ async fn proxy_end_to_end() {
         .set_rules(Rules {
             ssl_hosts: vec!["localhost".into()],
             map_local: vec![MapLocal {
+                enabled: true,
                 pattern: "*/mock".into(),
                 file: file.display().to_string(),
             }],
             map_remote: vec![MapRemote {
+                enabled: true,
                 pattern: "http://old.invalid/*".into(),
                 target: format!("http://127.0.0.1:{plain}"),
             }],
             breakpoints: vec![Breakpoint {
+                enabled: true,
                 pattern: "*/stop".into(),
                 request: false,
                 response: true,
@@ -323,6 +326,7 @@ async fn traffic_rules_and_extra_listeners() {
         .set_rules(Rules {
             block: vec!["*/blocked".into()],
             mocks: vec![Mock {
+                enabled: true,
                 pattern: "*/mocked*".into(),
                 status: 202,
                 headers: vec![("x-mock".into(), "1".into())],

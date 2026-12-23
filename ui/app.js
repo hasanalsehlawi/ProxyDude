@@ -603,11 +603,23 @@ function render() {
 
 const stamp = (f) => `${f.id} ${f.state} ${f.status} ${f.size} ${f.messages}`;
 
+let announced = new Set();
+
 async function refresh() {
   flows = await invoke('list', { query: $('search').value, reqHeaders: headerNames('req'), resHeaders: headerNames('res') });
   const next = JSON.stringify(flows);
   if (next !== listed) render();
   listed = next;
+  // Jump to a request that just stopped at a breakpoint so it can be edited right away.
+  const stopped = flows.filter((f) => f.state === 'paused').map((f) => f.id);
+  const fresh = stopped.find((id) => !announced.has(id));
+  announced = new Set(stopped);
+  if (fresh && !$('sheet').open) {
+    picked = new Set([fresh]);
+    selected = fresh;
+    paint();
+    notify('Stopped at a breakpoint. Edit it in the inspector, then Continue.');
+  }
   const current = flows.find((f) => f.id === selected);
   // Re-render details only on changes so breakpoint edits in progress are not overwritten.
   if (current && stamp(current) !== shown) await select(selected);
@@ -1085,6 +1097,50 @@ function field(label, value, rows = 1) {
   return { input, node: el('label', { className: 'field' }, label, input) };
 }
 
+/**
+ * Format, minify and validity checks for a body textarea. A body shown pretty-printed but not edited
+ * is still sent exactly as received; `value()` gives what to send.
+ */
+function editorTools(input, typeOf, auto = true) {
+  let original = input.value;
+  let untouched = false;
+  const note = el('span', { className: 'fhint' });
+  const check = () => {
+    const text = input.value;
+    const type = typeOf();
+    note.className = 'fhint';
+    note.textContent = '';
+    const fail = (message) => { note.textContent = message; note.classList.add('bad'); };
+    if (!text.trim()) return;
+    if (/json/.test(type) || /^\s*[[{]/.test(text)) {
+      try { JSON.parse(text); note.textContent = 'Valid JSON'; } catch (e) { fail(`Invalid JSON: ${e.message}`); }
+    } else if (/xml|svg/.test(type) || /^\s*<\?xml/.test(text)) {
+      note.textContent = new DOMParser().parseFromString(text, 'application/xml').querySelector('parsererror') ? '' : 'Valid XML';
+      if (!note.textContent) fail('Invalid XML');
+    }
+  };
+  const set = (text, keep) => { input.value = text; untouched = keep; check(); };
+  const reset = () => {
+    original = input.value;
+    const pretty = input.disabled ? null : formatText(original, typeOf());
+    if (pretty !== null) set(pretty, true);
+    else { untouched = false; check(); }
+  };
+  input.addEventListener('input', () => { untouched = false; check(); });
+  const node = el('div', { className: 'editor-tools' },
+    button('Format', () => {
+      const text = formatText(input.value, typeOf());
+      if (text === null) return notify('Nothing to format');
+      set(text, false);
+    }, { title: 'Pretty-print JSON, XML or HTML' }),
+    button('Minify', () => {
+      try { set(JSON.stringify(JSON.parse(input.value)), false); } catch { notify('Only valid JSON can be minified'); }
+    }, { title: 'Remove whitespace from JSON' }),
+    note);
+  if (auto) reset(); else check();
+  return { node, reset, value: () => (untouched ? original : input.value) };
+}
+
 function breakpointForm(id, paused) {
   const request = paused.phase === 'request';
   const fields = {
@@ -1095,14 +1151,16 @@ function breakpointForm(id, paused) {
     body: field(paused.body === null ? 'Body (binary, unchanged)' : 'Body', paused.body, 8),
   };
   fields.body.input.disabled = paused.body === null;
+  const tools = editorTools(fields.body.input, () => contentType(parseHeaders(fields.headers.input.value)));
   const resume = (edit) => invoke('resume', { id, edit }).then(refresh);
   return el('div', { className: 'breakpoint' },
     el('h3', { className: 'orange', textContent: `Paused on ${paused.phase}` }),
-    ...Object.values(fields).map((f) => f.node),
+    ...Object.entries(fields).flatMap(([k, f]) => (k === 'body' ? [f.node, tools.node] : [f.node])),
     el('div', { className: 'actions' },
       button('Continue', () => {
         const edit = Object.fromEntries(Object.entries(fields).map(([k, f]) => [k, f.input.value]));
         edit.headers = parseHeaders(edit.headers);
+        edit.body = tools.value();
         if (paused.body === null) edit.body = null;
         if (!request) edit.status = Number(edit.status);
         return resume(edit);
@@ -1150,18 +1208,14 @@ function composer({ method = 'GET', url = '', headers = [], body = '', response 
   const h = field('Headers', headerText(headers), 6);
   const b = field('Body', body ?? '', 10);
   const out = el('div', { className: 'composer-out' }, responseView(response));
-  const format = button('Format body', () => {
-    const text = formatText(b.input.value, contentType(parseHeaders(h.input.value)));
-    if (text === null) return notify('Nothing to format');
-    b.input.value = text;
-  });
+  const tools = editorTools(b.input, () => contentType(parseHeaders(h.input.value)));
   $('sheet').classList.add('wide');
   sheet('Compose request', el('div', { className: 'composer' },
-    el('div', { className: 'composer-in' }, m.node, u.node, h.node, b.node,
+    el('div', { className: 'composer-in' }, m.node, u.node, h.node, b.node, tools.node,
       el('div', { className: 'row' }, button('Send', async () => {
         out.replaceChildren(responseView({ state: 'pending' }));
         const id = await invoke('send', {
-          method: m.input.value, url: u.input.value, headers: parseHeaders(h.input.value), body: b.input.value, from,
+          method: m.input.value, url: u.input.value, headers: parseHeaders(h.input.value), body: tools.value(), from,
         });
         await refresh();
         if (id) {
@@ -1176,7 +1230,7 @@ function composer({ method = 'GET', url = '', headers = [], body = '', response 
           if (f?.state === 'paused') out.replaceChildren(placeholder('Paused at a breakpoint. Resume it in the list.'));
           await new Promise((r) => setTimeout(r, 300));
         }
-      }, { className: 'primary' }), format)),
+      }, { className: 'primary' }))),
     el('div', { className: 'composer-res' }, el('h3', { textContent: 'Response' }), out)));
 }
 
@@ -1277,15 +1331,20 @@ function ruleForm(category, save) {
     });
     return { name, o, input, node: el('label', { className: 'field' }, label, input) };
   });
+  const bodyIn = inputs.find((i) => i.name === 'body');
+  const headersIn = inputs.find((i) => i.name === 'headers');
+  const tools = bodyIn ? editorTools(bodyIn.input, () => contentType(parseHeaders(headersIn?.input.value ?? '')), false) : null;
+  if (tools) bodyIn.node.append(tools.node);
   const flags = (category.flags ?? []).map((name) => ({ name, input: el('input', { type: 'checkbox', checked: true }) }));
   const form = el('form', { className: 'card' }, ...inputs.map((i) => i.node),
     ...flags.map((f) => el('label', { className: 'flag' }, f.input, f.name)),
     el('button', { className: 'primary', textContent: 'Add rule' }));
+  form.tools = tools;
   form.onsubmit = (event) => {
     event.preventDefault();
     const item = Object.fromEntries([
       ...inputs.map(({ name, o, input }) => [name,
-        o.number ? Number(input.value) : name === 'headers' ? parseHeaders(input.value) : name === 'body' ? input.value : input.value.trim()]),
+        o.number ? Number(input.value) : name === 'headers' ? parseHeaders(input.value) : name === 'body' ? tools.value() : input.value.trim()]),
       ...flags.map((f) => [f.name, f.input.checked]),
     ]);
     save(category.plain ? item.value : item);
@@ -1335,11 +1394,25 @@ async function rulesView(open = ruleCategory) {
   } else if (category.key) {
     const list = rules[category.key];
     const label = (r) => (typeof r === 'string' ? r : category.describe(r));
+    const switchable = ['sslHosts', 'mocks', 'mapLocal', 'mapRemote', 'breakpoints'].includes(category.key);
+    const isOn = (r) => (category.key === 'sslHosts' ? !rules.sslDisabled.includes(r) : r.enabled !== false);
+    const flip = (r, index, on) => (category.key === 'sslHosts'
+      ? save({ sslDisabled: on ? rules.sslDisabled.filter((h) => h !== r) : [...new Set([...rules.sslDisabled, r])] })
+      : save({ [category.key]: list.map((x, i) => (i === index ? { ...x, enabled: on } : x)) }));
+    const drop = (r, index) => save({
+      [category.key]: list.filter((_, i) => i !== index),
+      ...(category.key === 'sslHosts' ? { sslDisabled: rules.sslDisabled.filter((h) => h !== r) } : {}),
+    });
     body = [
       list.length
-        ? el('div', { className: 'rule-list' }, ...list.map((rule, index) =>
-          el('div', { className: 'rule' }, el('span', { textContent: label(rule) }),
-            button('Remove', () => save({ [category.key]: list.filter((_, i) => i !== index) })))))
+        ? el('div', { className: 'rule-list' }, ...list.map((rule, index) => {
+          const on = !switchable || isOn(rule);
+          const sw = switchable ? el('label', { className: 'switch small', title: on ? 'Turn off' : 'Turn on' },
+            el('input', { type: 'checkbox', checked: on, role: 'switch', ariaLabel: `${on ? 'Turn off' : 'Turn on'} ${label(rule)}`, onchange: run((e) => flip(rule, index, e.target.checked)) })) : null;
+          return el('div', { className: `rule${on ? '' : ' off'}` }, ...(sw ? [sw] : []),
+            el('span', { className: 'rtext', textContent: label(rule) }),
+            button('Remove', () => drop(rule, index)));
+        }))
         : el('p', { className: 'none', textContent: 'No rules yet.' }),
       el('h3', { textContent: 'Add a rule' }),
       ruleForm(category, (item) => save({ [category.key]: [...list, item] })),
@@ -1400,6 +1473,7 @@ async function mockSheet(f) {
   });
   const values = { pattern: urlPattern(f.url), status: f.status ?? 200, headers: headerText(kept), body: f.resBody ?? '' };
   for (const input of form.querySelectorAll('input[name], textarea[name]')) input.value = values[input.name];
+  form.tools?.reset();
   form.lastChild.textContent = 'Mock this endpoint';
   sheet('Mock this endpoint',
     el('p', { className: 'help', textContent: 'Requests matching the pattern get this response instead of the real one. Edit anything below.' }),

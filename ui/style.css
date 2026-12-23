@@ -417,3 +417,12 @@ th.ghost .grip { display: none; }
 .filterbtn.active { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
 .filterbtn b { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 10px; line-height: 16px; text-align: center; }
 .filterbtn b[hidden] { display: none; }
+
+.editor-tools { display: flex; align-items: center; gap: 8px; margin: -4px 0 8px; }
+.editor-tools .fhint { color: var(--dim); font-size: 11px; }
+.editor-tools .fhint.bad { color: var(--red); }
+.rule .rtext { flex: 1; min-width: 0; }
+.rule.off .rtext { opacity: .45; text-decoration: line-through; }
+.switch.small input { width: 28px; height: 16px; border-radius: 8px; }
+.switch.small input::after { width: 12px; height: 12px; top: 2px; left: 2px; }
+.switch.small input:checked::after { left: 14px; }

@@ -1,10 +1,16 @@
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
 
+fn on() -> bool {
+    true
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Rules {
     pub ssl_hosts: Vec<String>,
+    /// Entries of `ssl_hosts` that are switched off.
+    pub ssl_disabled: Vec<String>,
     pub map_local: Vec<MapLocal>,
     pub map_remote: Vec<MapRemote>,
     pub mocks: Vec<Mock>,
@@ -53,6 +59,8 @@ pub struct Reverse {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct MapLocal {
+    #[serde(default = "on")]
+    pub enabled: bool,
     pub pattern: String,
     pub file: String,
 }
@@ -60,6 +68,8 @@ pub struct MapLocal {
 /// A fixed response, sent without contacting the server.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Mock {
+    #[serde(default = "on")]
+    pub enabled: bool,
     pub pattern: String,
     pub status: u16,
     pub headers: Vec<(String, String)>,
@@ -68,12 +78,16 @@ pub struct Mock {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct MapRemote {
+    #[serde(default = "on")]
+    pub enabled: bool,
     pub pattern: String,
     pub target: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Breakpoint {
+    #[serde(default = "on")]
+    pub enabled: bool,
     pub pattern: String,
     pub request: bool,
     pub response: bool,
@@ -86,6 +100,13 @@ impl Rules {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e),
         }
+    }
+}
+
+impl Rules {
+    /// Whether HTTPS to `host` is decrypted: listed and not switched off.
+    pub fn ssl_on(&self, host: &str) -> bool {
+        self.ssl_hosts.iter().any(|p| !self.ssl_disabled.contains(p) && matches(p, host))
     }
 }
 
@@ -139,7 +160,7 @@ fn glob(pattern: &str, value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::matches;
+    use super::{matches, Rules};
 
     #[test]
     fn globs() {
@@ -158,5 +179,26 @@ mod tests {
         assert!(!matches("https://a.io:8443/*", "https://a.io/x"));
         assert!(!matches("https://a.io/*", "https://a.io:8443/x"));
         assert!(!matches("https://a.io/*", "http://a.io:443/x"));
+    }
+
+    #[test]
+    fn switched_off_ssl_hosts_are_not_decrypted() {
+        let rules = Rules {
+            ssl_hosts: vec!["a.io".into(), "*.b.io".into()],
+            ssl_disabled: vec!["a.io".into()],
+            ..Rules::default()
+        };
+        assert!(!rules.ssl_on("a.io"));
+        assert!(rules.ssl_on("x.b.io"));
+        assert!(!rules.ssl_on("c.io"));
+    }
+
+    #[test]
+    fn older_rule_files_load_as_enabled() {
+        let rules: Rules = serde_json::from_str(
+            r#"{"mocks":[{"pattern":"*","status":200,"headers":[],"body":""}],"breakpoints":[{"pattern":"*","request":true,"response":false}]}"#,
+        )
+        .unwrap();
+        assert!(rules.mocks[0].enabled && rules.breakpoints[0].enabled);
     }
 }
