@@ -90,6 +90,21 @@ async fn save_session(app: AppHandle, core: Core<'_>) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn test_rule(pattern: String, regex: bool, subpaths: bool, method: String, sample_method: String, sample_url: String) -> Result<bool, String> {
+    let scope = proxydude_core::rules::Scope { method, regex, subpaths, ..Default::default() };
+    scope.check(&pattern)?;
+    Ok(scope.hit(&pattern, &sample_method, &sample_url))
+}
+
+/// A file or folder chosen in a native dialog, for Map Local.
+#[tauri::command]
+async fn pick_path(app: AppHandle, folder: bool) -> Result<Option<String>, String> {
+    let dialog = app.dialog().file();
+    let picked = if folder { dialog.blocking_pick_folder() } else { dialog.blocking_pick_file() };
+    picked.map(|p| p.into_path().map(|p| p.display().to_string()).map_err(|e| e.to_string())).transpose()
+}
+
+#[tauri::command]
 async fn open_session(app: AppHandle, core: Core<'_>) -> Result<(), String> {
     let dialog = app
         .dialog()
@@ -262,6 +277,8 @@ fn main() {
             send,
             save_session,
             open_session,
+            test_rule,
+            pick_path,
             status,
             set_lan,
             header_names,

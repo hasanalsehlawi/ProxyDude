@@ -2707,6 +2707,7 @@ dependencies = [
  "hyper-util",
  "qrcode",
  "rcgen",
+ "regex",
  "rquickjs",
  "rustls-native-certs",
  "serde",

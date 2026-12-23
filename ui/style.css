@@ -426,3 +426,24 @@ th.ghost .grip { display: none; }
 .switch.small input { width: 28px; height: 16px; border-radius: 8px; }
 .switch.small input::after { width: 12px; height: 12px; top: 2px; left: 2px; }
 .switch.small input:checked::after { left: 14px; }
+
+.rule-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.rule-bar .rule-search { flex: 1; }
+.rule[hidden] { display: none; }
+.rmethod { flex: none; padding: 1px 6px; border-radius: 4px; background: var(--hover); font-size: 10px; font-weight: 600; }
+.ruleeditor h3 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .4px; color: var(--dim); }
+.ruleeditor .card { display: flex; flex-direction: column; gap: 8px; }
+.row.wrap { flex-wrap: wrap; align-items: center; }
+.linkish { border: 0; background: none; box-shadow: none; color: var(--accent); text-decoration: underline; padding: 0 4px; }
+.trial { display: flex; gap: 8px; align-items: center; }
+.trial input { flex: 1; }
+.trial[hidden] { display: none; }
+.verdict.yes { color: var(--green); } .verdict.no { color: var(--red); }
+.adv { display: flex; align-items: center; gap: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+.seg { display: inline-flex; align-self: center; padding: 2px; border-radius: 8px; background: var(--hover); }
+.seg button { border: 0; box-shadow: none; background: none; padding: 3px 14px; border-radius: 6px; }
+.seg button.active { background: var(--bg); box-shadow: 0 1px 3px #0003; font-weight: 600; }
+.path { font: 11px var(--mono); overflow-wrap: anywhere; }
+.code { display: flex; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); overflow: hidden; height: 220px; }
+.code .gutter { margin: 0; padding: 8px 8px 8px 10px; min-width: 38px; text-align: right; color: var(--dim); font: 12px/1.5 var(--mono); overflow: hidden; background: color-mix(in srgb, var(--panel) 70%, transparent); user-select: none; }
+.code .codearea { flex: 1; min-width: 0; margin: 0; padding: 8px; border: 0; border-radius: 0; background: none; font: 12px/1.5 var(--mono); resize: none; white-space: pre; overflow: auto; outline: none; }

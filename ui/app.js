@@ -1119,7 +1119,12 @@ function editorTools(input, typeOf, auto = true) {
       if (!note.textContent) fail('Invalid XML');
     }
   };
-  const set = (text, keep) => { input.value = text; untouched = keep; check(); };
+  const set = (text, keep) => {
+    input.value = text;
+    input.dispatchEvent(new Event('input'));
+    untouched = keep;
+    check();
+  };
   const reset = () => {
     original = input.value;
     const pretty = input.disabled ? null : formatText(original, typeOf());
@@ -1258,7 +1263,7 @@ const CATEGORIES = [
     fields: [['value', 'Host', '*.example.com']],
   },
   {
-    id: 'mocks', title: 'Mock Responses', key: 'mocks',
+    editor: true, delay: true, id: 'mocks', title: 'Mock Responses', key: 'mocks',
     help: 'Answer matching requests with a fixed response. The server is never contacted.',
     fields: [PATTERN, ['status', 'Status', '200', { number: true, value: 200 }],
       ['headers', 'Headers', 'content-type: application/json', { area: 3, optional: true, value: 'content-type: application/json' }],
@@ -1266,19 +1271,19 @@ const CATEGORIES = [
     describe: (r) => `${r.pattern} → ${r.status}`,
   },
   {
-    id: 'mapLocal', title: 'Map Local', key: 'mapLocal',
+    editor: true, delay: true, id: 'mapLocal', title: 'Map Local', key: 'mapLocal',
     help: 'Answer matching requests with a file from this Mac.',
     fields: [PATTERN, ['file', 'File', '/Users/me/mock.json']],
-    describe: (r) => `${r.pattern} → ${r.file}`,
+    describe: (r) => `${r.pattern} → ${r.message ? 'custom response' : r.dir ? `folder ${r.file}` : r.file}`,
   },
   {
-    id: 'mapRemote', title: 'Map Remote', key: 'mapRemote',
+    editor: true, id: 'mapRemote', title: 'Map Remote', key: 'mapRemote',
     help: 'Send matching requests to another server. A target without a path keeps the original path.',
     fields: [PATTERN, ['target', 'Target URL', 'http://localhost:3000']],
     describe: (r) => `${r.pattern} → ${r.target}`,
   },
   {
-    id: 'breakpoints', title: 'Breakpoints', key: 'breakpoints',
+    editor: true, id: 'breakpoints', title: 'Breakpoints', key: 'breakpoints',
     help: 'Pause matching requests or responses so you can edit them.',
     fields: [PATTERN], flags: ['request', 'response'],
     describe: (r) => `${r.pattern}  (${[r.request && 'request', r.response && 'response'].filter(Boolean).join(' + ') || 'off'})`,
@@ -1352,6 +1357,145 @@ function ruleForm(category, save) {
   return form;
 }
 
+/** A textarea with line numbers. */
+function codeEditor(input) {
+  const gutter = el('pre', { className: 'gutter', ariaHidden: 'true' });
+  const number = () => { gutter.textContent = Array.from({ length: input.value.split('\n').length }, (_, i) => i + 1).join('\n'); };
+  input.classList.add('codearea');
+  input.wrap = 'off';
+  input.addEventListener('input', number);
+  input.addEventListener('scroll', () => { gutter.scrollTop = input.scrollTop; });
+  number();
+  return el('div', { className: 'code' }, gutter, input);
+}
+
+const METHODS = ['', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+const DELAYS = [[0, 'No delay'], [250, '0.25 s'], [500, '0.5 s'], [1000, '1 s'], [2000, '2 s'], [3000, '3 s'], [5000, '5 s'], [10000, '10 s']];
+
+/** The rule editor for mocks, Map Local, Map Remote and breakpoints: what it matches, then what it does. */
+function ruleEditor(category, rules, index, save) {
+  const kind = category.id;
+  const old = index == null ? {} : rules[category.key][index];
+  const choose = (options, value, labelOf = (o) => o || 'Any method') => {
+    const node = el('select', {}, ...options.map((o) => el('option', { value: Array.isArray(o) ? o[0] : o, textContent: Array.isArray(o) ? o[1] : labelOf(o) })));
+    node.value = String(value);
+    return node;
+  };
+  const name = field('Name', old.name ?? '');
+  const url = field('URL', old.pattern ?? '');
+  url.input.placeholder = 'https://api.example.com/v1/users';
+  const method = choose(METHODS, old.method ?? '');
+  const mode = choose([['wildcard', 'Use wildcard'], ['regex', 'Use regex']], old.regex ? 'regex' : 'wildcard');
+  const subpaths = el('input', { type: 'checkbox', checked: !!old.subpaths });
+  const error = el('div', { className: 'error' });
+  const hint = el('span', { className: 'dim', textContent: 'Wildcard: * matches any characters.' });
+  mode.onchange = () => { hint.textContent = mode.value === 'regex' ? 'Regular expression, case-insensitive, matched against the full URL.' : 'Wildcard: * matches any characters.'; };
+  const trial = el('div', { className: 'trial', hidden: true });
+  const sample = el('input', { type: 'text', placeholder: 'Paste a URL to try', spellcheck: false });
+  const verdict = el('span', { className: 'verdict' });
+  const sampleMethod = choose(METHODS.slice(1), 'GET');
+  const check = run(async () => {
+    try {
+      const hit = await invoke('test_rule', { pattern: url.input.value, regex: mode.value === 'regex', subpaths: subpaths.checked, method: method.value, sampleMethod: sampleMethod.value, sampleUrl: sample.value });
+      verdict.textContent = hit ? '✓ Matches' : '✗ Does not match';
+      verdict.className = `verdict ${hit ? 'yes' : 'no'}`;
+    } catch (e) {
+      verdict.textContent = String(e.message ?? e);
+      verdict.className = 'verdict no';
+    }
+  });
+  sample.oninput = check;
+  sampleMethod.onchange = check;
+  trial.append(sampleMethod, sample, verdict);
+  const delay = category.delay ? choose(DELAYS.some(([ms]) => ms === (old.delay_ms ?? 0)) ? DELAYS : [...DELAYS, [old.delay_ms, `${old.delay_ms} ms`]], old.delay_ms ?? 0) : null;
+
+  const match = el('div', { className: 'card' }, name.node, url.node,
+    el('div', { className: 'row wrap' }, method, mode, hint,
+      button('Test your rule', () => { trial.hidden = !trial.hidden; if (!trial.hidden) { sample.value ||= /[*]/.test(url.input.value) || mode.value === 'regex' ? '' : url.input.value; sample.focus(); check(); } }, { className: 'linkish' })),
+    trial,
+    el('label', { className: 'check' }, subpaths, ' Include all subpaths of this URL'),
+    ...(delay ? [el('div', { className: 'adv' }, el('strong', { textContent: 'Advanced' }),
+      el('label', { className: 'row' }, 'Delay response ', delay))] : []));
+
+  let collect;
+  let target;
+  if (kind === 'mapLocal') {
+    let tab = old.dir ? 'dir' : 'file';
+    let file = old.dir ? '' : old.file ?? '';
+    let folder = old.dir ? old.file ?? '' : '';
+    const message = el('textarea', { value: old.message ?? '', spellcheck: false, placeholder: 'HTTP/1.1 200 OK\ncontent-type: application/json\n\n{ "ok": true }' });
+    const tools = editorTools(message, () => (/^\s*HTTP\//.test(message.value) ? contentType(parseHeaders((message.value.split(/\r?\n\r?\n/)[0] ?? '').split(/\r?\n/).slice(1).join('\n'))) : ''), false);
+    const filePath = el('div', { className: 'dim path' });
+    const folderPath = el('div', { className: 'dim path' });
+    const showPaths = () => {
+      filePath.textContent = file ? `File: ${file}` : 'No file selected. The response below is used.';
+      folderPath.textContent = folder ? `Folder: ${folder}` : 'No folder selected.';
+    };
+    const body = el('div', {});
+    const draw = () => {
+      showPaths();
+      body.replaceChildren(...(tab === 'file'
+        ? [filePath, el('div', { className: 'dim', textContent: 'Response (HTTP message or just a body). Leave empty to send the file.' }), codeEditor(message), tools.node,
+          el('div', { className: 'row' }, button('Select local file…', async () => { const p = await invoke('pick_path', { folder: false }); if (p) { file = p; message.value = ''; message.dispatchEvent(new Event('input')); draw(); } }),
+            file ? button('Clear file', () => { file = ''; draw(); }) : null)]
+        : [folderPath, el('p', { className: 'help', textContent: 'The part of the request path after the URL above is looked up in this folder. The folder root answers with index.html. Nothing outside the folder is ever served.' }),
+          button('Select folder…', async () => { const p = await invoke('pick_path', { folder: true }); if (p) { folder = p; draw(); } })]));
+      tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.id === `tab-${tab}`));
+    };
+    const tabs = el('div', { className: 'seg' },
+      button('Local file', () => { tab = 'file'; draw(); }, { id: 'tab-file' }),
+      button('Local folder', () => { tab = 'dir'; draw(); }, { id: 'tab-dir' }));
+    target = el('div', { className: 'card' }, tabs, body);
+    draw();
+    collect = () => {
+      if (tab === 'file' && !file && !message.value.trim()) throw new Error('Select a file or write a response.');
+      if (tab === 'dir' && !folder) throw new Error('Select a folder.');
+      return tab === 'dir' ? { file: folder, dir: true, message: '' } : { file, dir: false, message: tools.value() };
+    };
+  } else if (kind === 'mocks') {
+    const status = field('Status', old.status ?? 200);
+    const headers = field('Headers', headerText(old.headers ?? [['content-type', 'application/json']]), 4);
+    const text = el('textarea', { value: old.body ?? '', spellcheck: false });
+    const tools = editorTools(text, () => contentType(parseHeaders(headers.input.value)), index != null);
+    target = el('div', { className: 'card' }, status.node, headers.node, el('div', { className: 'field' }, 'Body', codeEditor(text)), tools.node);
+    collect = () => ({ status: Number(status.input.value), headers: parseHeaders(headers.input.value), body: tools.value() });
+  } else if (kind === 'mapRemote') {
+    const to = field('Target URL', old.target ?? '');
+    to.input.placeholder = 'http://localhost:3000';
+    target = el('div', { className: 'card' }, to.node, el('p', { className: 'help', textContent: 'A target without a path keeps the original path.' }));
+    collect = () => ({ target: to.input.value.trim() });
+  } else {
+    const req = el('input', { type: 'checkbox', checked: old.request ?? true });
+    const res = el('input', { type: 'checkbox', checked: old.response ?? true });
+    target = el('div', { className: 'card' }, el('label', { className: 'check' }, req, ' Pause the request before it is sent'),
+      el('label', { className: 'check' }, res, ' Pause the response before it reaches the client'));
+    collect = () => ({ request: req.checked, response: res.checked });
+  }
+
+  const commit = async () => {
+    error.textContent = '';
+    try {
+      if (!url.input.value.trim()) throw new Error('Enter a URL.');
+      const item = {
+        ...old, enabled: old.enabled ?? true, name: name.input.value.trim(), pattern: url.input.value.trim(),
+        method: method.value, regex: mode.value === 'regex', subpaths: subpaths.checked,
+        ...(delay ? { delay_ms: Number(delay.value) } : {}), ...collect(),
+      };
+      const list = rules[category.key];
+      await save({ [category.key]: index == null ? [...list, item] : list.map((x, i) => (i === index ? item : x)) });
+    } catch (e) {
+      error.textContent = e.message ?? String(e);
+    }
+  };
+  const root = el('div', { className: 'ruleeditor' },
+    el('h3', { textContent: 'Matching rule' }), match,
+    el('h3', { textContent: kind === 'mapLocal' ? 'Map to' : kind === 'mocks' ? 'Respond with' : kind === 'mapRemote' ? 'Send to' : 'Pause' }), target, error,
+    el('div', { className: 'actions' }, button('Cancel', () => rulesView(category.id)), button('Save  ⌘S', commit, { className: 'primary' })));
+  root.addEventListener('keydown', (e) => { if (e.metaKey && e.key.toLowerCase() === 's') { e.preventDefault(); commit(); } });
+  $('sheet').classList.add('wide');
+  sheet(`${index == null ? 'New' : 'Edit'} ${category.title.replace(/s$/, '').toLowerCase()}`, root);
+}
+
 async function rulesView(open = ruleCategory) {
   ruleCategory = open;
   const rules = await invoke('get_rules');
@@ -1393,7 +1537,7 @@ async function rulesView(open = ruleCategory) {
     ];
   } else if (category.key) {
     const list = rules[category.key];
-    const label = (r) => (typeof r === 'string' ? r : category.describe(r));
+    const label = (r) => (typeof r === 'string' ? r : `${r.name ? `${r.name}: ` : ''}${category.describe(r)}`);
     const switchable = ['sslHosts', 'mocks', 'mapLocal', 'mapRemote', 'breakpoints'].includes(category.key);
     const isOn = (r) => (category.key === 'sslHosts' ? !rules.sslDisabled.includes(r) : r.enabled !== false);
     const flip = (r, index, on) => (category.key === 'sslHosts'
@@ -1403,19 +1547,41 @@ async function rulesView(open = ruleCategory) {
       [category.key]: list.filter((_, i) => i !== index),
       ...(category.key === 'sslHosts' ? { sslDisabled: rules.sslDisabled.filter((h) => h !== r) } : {}),
     });
+    const rows = list.map((rule, index) => {
+      const on = !switchable || isOn(rule);
+      const sw = switchable ? el('label', { className: 'switch small', title: on ? 'Turn off' : 'Turn on' },
+        el('input', { type: 'checkbox', checked: on, role: 'switch', ariaLabel: `${on ? 'Turn off' : 'Turn on'} ${label(rule)}`, onchange: run((e) => flip(rule, index, e.target.checked)) })) : null;
+      const node = el('div', { className: `rule${on ? '' : ' off'}` }, ...(sw ? [sw] : []),
+        rule.method ? el('span', { className: 'rmethod', textContent: rule.method }) : null,
+        el('span', { className: 'rtext', textContent: label(rule) }),
+        ...(category.editor ? [button('Edit', () => ruleEditor(category, rules, index, save))] : []),
+        button('Remove', () => drop(rule, index)));
+      node.dataset.text = label(rule).toLowerCase();
+      if (category.editor) node.ondblclick = () => ruleEditor(category, rules, index, save);
+      return node;
+    });
+    const none = el('p', { className: 'none', textContent: 'No rules match.', hidden: true });
+    const search = el('input', { type: 'search', className: 'rule-search', placeholder: `Search ${category.title.toLowerCase()}`, ariaLabel: 'Search rules', spellcheck: false });
+    search.oninput = () => {
+      const q = search.value.trim().toLowerCase();
+      let shown = 0;
+      for (const row of rows) {
+        const hit = row.dataset.text.includes(q);
+        row.hidden = !hit;
+        shown += hit;
+      }
+      none.hidden = shown > 0;
+    };
     body = [
       list.length
-        ? el('div', { className: 'rule-list' }, ...list.map((rule, index) => {
-          const on = !switchable || isOn(rule);
-          const sw = switchable ? el('label', { className: 'switch small', title: on ? 'Turn off' : 'Turn on' },
-            el('input', { type: 'checkbox', checked: on, role: 'switch', ariaLabel: `${on ? 'Turn off' : 'Turn on'} ${label(rule)}`, onchange: run((e) => flip(rule, index, e.target.checked)) })) : null;
-          return el('div', { className: `rule${on ? '' : ' off'}` }, ...(sw ? [sw] : []),
-            el('span', { className: 'rtext', textContent: label(rule) }),
-            button('Remove', () => drop(rule, index)));
-        }))
+        ? el('div', {}, el('div', { className: 'rule-bar' }, search,
+          ...(category.editor ? [button('Add rule…', () => ruleEditor(category, rules, null, save), { className: 'primary' })] : [])),
+        el('div', { className: 'rule-list' }, ...rows), none)
         : el('p', { className: 'none', textContent: 'No rules yet.' }),
-      el('h3', { textContent: 'Add a rule' }),
-      ruleForm(category, (item) => save({ [category.key]: [...list, item] })),
+      ...(category.editor
+        ? (list.length ? [] : [button('Add rule…', () => ruleEditor(category, rules, null, save), { className: 'primary' })])
+        : [el('h3', { textContent: 'Add a rule' }),
+          ruleForm(category, (item) => save({ [category.key]: [...list, item] }))]),
     ];
   } else {
     const upstream = el('input', { value: rules.upstream, placeholder: 'http://host:port or socks5://host:port', spellcheck: false });

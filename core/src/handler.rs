@@ -104,6 +104,31 @@ async fn read_all(body: Body) -> Result<Vec<u8>, String> {
         .to_vec())
 }
 
+/// The file a request maps to inside a mapped folder; never outside it.
+fn local_path(pattern: &str, dir: &str, url: &str) -> Option<std::path::PathBuf> {
+    let path_of = |u: &str| {
+        let rest = u.split_once("://").map_or(u, |(_, r)| r);
+        let path = rest.find('/').map_or("", |i| &rest[i..]);
+        path.split(['?', '#']).next().unwrap_or_default().to_string()
+    };
+    let base = path_of(pattern);
+    let base = base.split('*').next().unwrap_or_default().trim_end_matches('/');
+    let request = path_of(url);
+    let mut rel = request.strip_prefix(base)?.trim_start_matches('/').to_string();
+    if rel.is_empty() || rel.ends_with('/') {
+        rel.push_str("index.html");
+    }
+    let mut full = std::path::PathBuf::from(dir);
+    for part in Path::new(&rel).components() {
+        match part {
+            std::path::Component::Normal(p) => full.push(p),
+            _ => return None,
+        }
+    }
+    let (root, file) = (std::fs::canonicalize(dir).ok()?, std::fs::canonicalize(&full).ok()?);
+    file.starts_with(root).then_some(file)
+}
+
 fn content_type(file: &str) -> &'static str {
     match Path::new(file)
         .extension()
@@ -558,7 +583,7 @@ impl Handler {
         let stops: Vec<_> = rules
             .breakpoints
             .iter()
-            .filter(|b| b.enabled && matches(&b.pattern, &url))
+            .filter(|b| b.enabled && b.scope.hit(&b.pattern, req.method().as_str(), &url))
             .collect();
         self.response_breakpoint = stops.iter().any(|b| b.response);
         let (mut parts, mut body) = req.into_parts();
@@ -605,7 +630,7 @@ impl Handler {
         self.sent = (parts.method.to_string(), parts.uri.to_string());
 
         let url = parts.uri.to_string();
-        if let Some(mock) = rules.mocks.iter().find(|m| m.enabled && matches(&m.pattern, &url)) {
+        if let Some(mock) = rules.mocks.iter().find(|m| m.enabled && m.scope.hit(&m.pattern, parts.method.as_str(), &url)) {
             store.update(id, |f| f.edits.push("Mock".into()));
             let sent = read_all(body).await?;
             store.update(id, |f| f.set_req_body(sent));
@@ -618,19 +643,48 @@ impl Handler {
             *response.status_mut() =
                 StatusCode::from_u16(mock.status).map_err(|_| "invalid mock status")?;
             *response.headers_mut() = headers;
+            if mock.delay_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(mock.delay_ms.min(60_000))).await;
+            }
             return Ok(self.response(response).await.into());
         }
-        if let Some(rule) = rules.map_local.iter().find(|r| r.enabled && matches(&r.pattern, &url)) {
+        if let Some(rule) = rules.map_local.iter().find(|r| r.enabled && r.scope.hit(&r.pattern, parts.method.as_str(), &url)) {
             store.update(id, |f| f.edits.push("Map Local".into()));
             let sent = read_all(body).await?;
             store.update(id, |f| f.set_req_body(sent));
-            let file = tokio::fs::read(&rule.file)
-                .await
-                .map_err(|e| format!("map local {}: {e}", rule.file))?;
-            let response = reply(StatusCode::OK, content_type(&rule.file), file);
+            if rule.delay_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(rule.delay_ms.min(60_000))).await;
+            }
+            let response = if !rule.message.is_empty() {
+                let (status, headers, text) = crate::rules::parse_message(&rule.message);
+                let length = text.len();
+                let mut response = reply(StatusCode::from_u16(status).unwrap_or(StatusCode::OK), "text/plain", text.into_bytes());
+                for (name, value) in headers {
+                    if let (Ok(n), Ok(v)) = (HeaderName::from_bytes(name.as_bytes()), HeaderValue::from_str(&value))
+                        && !["content-length", "transfer-encoding", "content-encoding"].contains(&n.as_str())
+                    {
+                        response.headers_mut().insert(n, v);
+                    }
+                }
+                response.headers_mut().insert(CONTENT_LENGTH, HeaderValue::from(length));
+                response
+            } else if rule.dir {
+                match local_path(&rule.pattern, &rule.file, &url) {
+                    Some(file) => match tokio::fs::read(&file).await {
+                        Ok(bytes) => reply(StatusCode::OK, content_type(&file.to_string_lossy()), bytes),
+                        Err(_) => reply(StatusCode::NOT_FOUND, "text/plain", b"not found in the mapped folder".to_vec()),
+                    },
+                    None => reply(StatusCode::NOT_FOUND, "text/plain", b"not found in the mapped folder".to_vec()),
+                }
+            } else {
+                let file = tokio::fs::read(&rule.file)
+                    .await
+                    .map_err(|e| format!("map local {}: {e}", rule.file))?;
+                reply(StatusCode::OK, content_type(&rule.file), file)
+            };
             return Ok(self.response(response).await.into());
         }
-        if let Some(rule) = rules.map_remote.iter().find(|r| r.enabled && matches(&r.pattern, &url)) {
+        if let Some(rule) = rules.map_remote.iter().find(|r| r.enabled && r.scope.hit(&r.pattern, parts.method.as_str(), &url)) {
             parts.uri = map_remote(&parts.uri, &rule.target)?;
             store.update(id, |f| f.edits.push("Map Remote".into()));
             parts.headers.remove(HOST);

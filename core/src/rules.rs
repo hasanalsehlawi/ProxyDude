@@ -1,6 +1,46 @@
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
 
+/// What a rule applies to, shared by mocks, Map Local, Map Remote and breakpoints.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Scope {
+    #[serde(default)]
+    pub name: String,
+    /// Empty matches every method.
+    #[serde(default)]
+    pub method: String,
+    /// The pattern is a regular expression instead of a `*` wildcard.
+    #[serde(default)]
+    pub regex: bool,
+    /// Also match everything below the URL.
+    #[serde(default)]
+    pub subpaths: bool,
+}
+
+impl Scope {
+    pub fn hit(&self, pattern: &str, method: &str, url: &str) -> bool {
+        if !self.method.is_empty() && !self.method.eq_ignore_ascii_case(method) {
+            return false;
+        }
+        if self.regex {
+            return compile(pattern).is_some_and(|re| re.is_match(url));
+        }
+        matches(pattern, url)
+            || (self.subpaths && matches(&format!("{}/*", pattern.trim_end_matches(['/', '*'])), url))
+    }
+
+    pub fn check(&self, pattern: &str) -> Result<(), String> {
+        if self.regex && compile(pattern).is_none() {
+            return Err(format!("invalid regular expression: {pattern}"));
+        }
+        Ok(())
+    }
+}
+
+fn compile(pattern: &str) -> Option<regex::Regex> {
+    regex::RegexBuilder::new(pattern).case_insensitive(true).size_limit(1 << 20).build().ok()
+}
+
 fn on() -> bool {
     true
 }
@@ -61,8 +101,19 @@ pub struct Reverse {
 pub struct MapLocal {
     #[serde(default = "on")]
     pub enabled: bool,
+    #[serde(flatten)]
+    pub scope: Scope,
     pub pattern: String,
+    /// A file, or a folder when `dir` is set.
+    #[serde(default)]
     pub file: String,
+    #[serde(default)]
+    pub dir: bool,
+    /// An HTTP message (or just a body) to send instead of a file.
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub delay_ms: u64,
 }
 
 /// A fixed response, sent without contacting the server.
@@ -70,16 +121,22 @@ pub struct MapLocal {
 pub struct Mock {
     #[serde(default = "on")]
     pub enabled: bool,
+    #[serde(flatten)]
+    pub scope: Scope,
     pub pattern: String,
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: String,
+    #[serde(default)]
+    pub delay_ms: u64,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct MapRemote {
     #[serde(default = "on")]
     pub enabled: bool,
+    #[serde(flatten)]
+    pub scope: Scope,
     pub pattern: String,
     pub target: String,
 }
@@ -88,6 +145,8 @@ pub struct MapRemote {
 pub struct Breakpoint {
     #[serde(default = "on")]
     pub enabled: bool,
+    #[serde(flatten)]
+    pub scope: Scope,
     pub pattern: String,
     pub request: bool,
     pub response: bool,
@@ -108,6 +167,26 @@ impl Rules {
     pub fn ssl_on(&self, host: &str) -> bool {
         self.ssl_hosts.iter().any(|p| !self.ssl_disabled.contains(p) && matches(p, host))
     }
+}
+
+/// Reads `HTTP/1.1 200 OK`, headers, a blank line and a body. Anything else is a plain body.
+pub fn parse_message(text: &str) -> (u16, Vec<(String, String)>, String) {
+    let normal = text.replace("\r\n", "\n");
+    let Some(first) = normal.lines().next().filter(|l| l.starts_with("HTTP/")) else {
+        let kind = if serde_json::from_str::<serde_json::Value>(text).is_ok() { "application/json" } else { "text/plain; charset=utf-8" };
+        return (200, vec![("content-type".into(), kind.into())], text.to_string());
+    };
+    let status = first.split_whitespace().nth(1).and_then(|s| s.parse().ok()).filter(|s| (100..=599).contains(s)).unwrap_or(200);
+    let rest = &normal[first.len()..];
+    let rest = rest.strip_prefix('\n').unwrap_or(rest);
+    let (head, body) = rest.split_once("\n\n").unwrap_or((rest, ""));
+    let headers = head
+        .lines()
+        .filter_map(|l| l.split_once(':'))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+        .filter(|(k, _)| !k.is_empty())
+        .collect();
+    (status, headers, body.to_string())
 }
 
 pub fn any(patterns: &[String], url: &str) -> bool {
@@ -179,6 +258,33 @@ mod tests {
         assert!(!matches("https://a.io:8443/*", "https://a.io/x"));
         assert!(!matches("https://a.io/*", "https://a.io:8443/x"));
         assert!(!matches("https://a.io/*", "http://a.io:443/x"));
+    }
+
+    #[test]
+    fn scope_matches_method_regex_and_subpaths() {
+        use super::Scope;
+        let plain = Scope::default();
+        assert!(plain.hit("https://a.io/api", "GET", "https://a.io/api"));
+        assert!(!plain.hit("https://a.io/api", "GET", "https://a.io/api/x"));
+        let sub = Scope { subpaths: true, ..Scope::default() };
+        assert!(sub.hit("https://a.io/api", "GET", "https://a.io/api/x/y"));
+        assert!(!sub.hit("https://a.io/api", "GET", "https://a.io/apiary"));
+        let post = Scope { method: "post".into(), ..Scope::default() };
+        assert!(post.hit("*", "POST", "https://a.io/"));
+        assert!(!post.hit("*", "GET", "https://a.io/"));
+        let re = Scope { regex: true, ..Scope::default() };
+        assert!(re.hit(r"^https://a\.io/v\d+/", "GET", "https://a.io/v2/x"));
+        assert!(!re.hit("(", "GET", "x") && re.check("(").is_err());
+    }
+
+    #[test]
+    fn http_messages_and_plain_bodies() {
+        use super::parse_message;
+        let (status, headers, body) = parse_message("HTTP/1.1 404 Not Found\r\nX-A: 1\r\n\r\n{\"e\":1}");
+        assert_eq!((status, body.as_str()), (404, "{\"e\":1}"));
+        assert_eq!(headers, vec![("X-A".to_string(), "1".to_string())]);
+        let (status, headers, _) = parse_message("{\"a\":1}");
+        assert_eq!((status, headers[0].1.as_str()), (200, "application/json"));
     }
 
     #[test]

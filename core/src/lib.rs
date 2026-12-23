@@ -380,6 +380,16 @@ impl Engine {
         {
             return Err("DNS override address must be an IP address".into());
         }
+        for (scope, pattern) in rules
+            .mocks
+            .iter()
+            .map(|r| (&r.scope, &r.pattern))
+            .chain(rules.map_local.iter().map(|r| (&r.scope, &r.pattern)))
+            .chain(rules.map_remote.iter().map(|r| (&r.scope, &r.pattern)))
+            .chain(rules.breakpoints.iter().map(|r| (&r.scope, &r.pattern)))
+        {
+            scope.check(pattern)?;
+        }
         for mock in &rules.mocks {
             if !(100..=599).contains(&mock.status) {
                 return Err("mock status must be between 100 and 599".into());

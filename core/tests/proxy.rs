@@ -143,16 +143,22 @@ async fn proxy_end_to_end() {
             ssl_hosts: vec!["localhost".into()],
             map_local: vec![MapLocal {
                 enabled: true,
+                scope: Default::default(),
                 pattern: "*/mock".into(),
                 file: file.display().to_string(),
+                dir: false,
+                message: String::new(),
+                delay_ms: 0,
             }],
             map_remote: vec![MapRemote {
                 enabled: true,
+                scope: Default::default(),
                 pattern: "http://old.invalid/*".into(),
                 target: format!("http://127.0.0.1:{plain}"),
             }],
             breakpoints: vec![Breakpoint {
                 enabled: true,
+                scope: Default::default(),
                 pattern: "*/stop".into(),
                 request: false,
                 response: true,
@@ -327,10 +333,12 @@ async fn traffic_rules_and_extra_listeners() {
             block: vec!["*/blocked".into()],
             mocks: vec![Mock {
                 enabled: true,
+                scope: Default::default(),
                 pattern: "*/mocked*".into(),
                 status: 202,
                 headers: vec![("x-mock".into(), "1".into())],
                 body: "fake".into(),
+                delay_ms: 0,
             }],
             throttles: vec![Throttle {
                 pattern: "*/slow".into(),
@@ -480,4 +488,47 @@ async fn lan_access_is_opt_in_and_cannot_reach_this_mac() {
     engine.set_lan(false).await.unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(TcpStream::connect((ip, engine.port())).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn local_rules_use_method_regex_folder_and_message() {
+    use proxydude_core::rules::Scope;
+    let dir = std::env::temp_dir().join(format!("proxydude-local-{}", std::process::id()));
+    let site = dir.join("site");
+    fs::create_dir_all(site.join("sub")).unwrap();
+    fs::write(site.join("index.html"), "<h1>home</h1>").unwrap();
+    fs::write(site.join("sub/a.json"), r#"{"a":1}"#).unwrap();
+    fs::write(dir.join("secret.txt"), "secret").unwrap();
+    let engine = Engine::start(&dir, 0, vec![]).await.unwrap();
+    let proxy = engine.port();
+    let local = |pattern: &str, scope: Scope, message: &str, dir: bool| MapLocal {
+        enabled: true,
+        scope,
+        pattern: pattern.into(),
+        file: if dir { site.display().to_string() } else { String::new() },
+        dir,
+        message: message.into(),
+        delay_ms: 0,
+    };
+    engine
+        .set_rules(Rules {
+            map_local: vec![
+                local("http://x.invalid/posted", Scope { method: "POST".into(), ..Scope::default() }, "HTTP/1.1 201 Created\nx-a: 1\n\n{\"ok\":true}", false),
+                local(r"^http://x\.invalid/v\d+/user$", Scope { regex: true, ..Scope::default() }, "regex hit", false),
+                local("http://x.invalid/static/*", Scope::default(), "", true),
+            ],
+            ..Rules::default()
+        })
+        .unwrap();
+    // The POST-only rule ignores GET (the request falls through to a DNS failure).
+    let miss = raw(proxy, get("http://x.invalid/posted")).await;
+    assert!(!miss.contains(r#"{"ok":true}"#), "{miss}");
+    let post = raw(proxy, "POST http://x.invalid/posted HTTP/1.1\r\nHost: x.invalid\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()).await;
+    assert!(post.starts_with("HTTP/1.1 201") && post.to_lowercase().contains("x-a: 1") && post.ends_with(r#"{"ok":true}"#), "{post}");
+    assert!(raw(proxy, get("http://x.invalid/v2/user")).await.ends_with("regex hit"));
+    assert!(raw(proxy, get("http://x.invalid/static/")).await.ends_with("<h1>home</h1>"));
+    assert!(raw(proxy, get("http://x.invalid/static/sub/a.json")).await.ends_with(r#"{"a":1}"#));
+    let escape = raw(proxy, get("http://x.invalid/static/../secret.txt")).await;
+    assert!(escape.starts_with("HTTP/1.1 404") && !escape.contains("secret"), "{escape}");
+    let _ = fs::remove_dir_all(&dir);
 }
