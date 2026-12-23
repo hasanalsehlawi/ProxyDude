@@ -1,6 +1,7 @@
 [package]
 name = "proxydude-core"
 version = "0.2.0"
+license = "MIT"
 edition = "2024"
 
 [dependencies]
