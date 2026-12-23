@@ -516,3 +516,5 @@ header { height: 40px; }
 #clear.labeled:hover { border-color: #ff453a; background: color-mix(in srgb, #ff453a 12%, transparent); color: #ff453a; }
 #clear.labeled:hover svg { color: #ff453a; }
 .tools { gap: 8px; }
+.tool.labeled { height: auto; padding: 4px 12px 4px 10px; gap: 6px; font-size: 12px; line-height: 16px; }
+.tool.labeled svg { width: 13px; height: 13px; }
