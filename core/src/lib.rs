@@ -275,9 +275,10 @@ impl Engine {
     }
 
     /// The setup page address as a QR code (SVG), for a phone camera.
-    pub fn setup_qr(&self) -> Result<String, String> {
+    /// A QR code of the setup page, or of the iPhone profile download when `ios`.
+    pub fn setup_qr(&self, ios: bool) -> Result<String, String> {
         let ip = self.lan().ok_or("Wi-Fi access is off")?;
-        let url = format!("http://{ip}:{}/", self.port());
+        let url = format!("http://{ip}:{}/{}", self.port(), if ios { "ProxyDude.mobileconfig" } else { "" });
         let code = qrcode::QrCode::new(url).map_err(|e| e.to_string())?;
         Ok(code.render::<qrcode::render::svg::Color>().min_dimensions(200, 200).build())
     }

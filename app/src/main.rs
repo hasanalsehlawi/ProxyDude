@@ -241,8 +241,8 @@ async fn set_lan(core: Core<'_>, on: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn setup_qr(core: Core) -> Result<String, String> {
-    core.setup_qr()
+fn setup_qr(core: Core, ios: Option<bool>) -> Result<String, String> {
+    core.setup_qr(ios.unwrap_or(false))
 }
 
 #[tauri::command]

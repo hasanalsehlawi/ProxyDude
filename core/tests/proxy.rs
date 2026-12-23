@@ -484,7 +484,7 @@ async fn lan_access_is_opt_in_and_cannot_reach_this_mac() {
     let port = engine.port();
     let proxied = raw(port, format!("GET http://{ip}:{port}/ProxyDude.mobileconfig HTTP/1.1\r\nHost: {ip}:{port}\r\nConnection: close\r\n\r\n")).await;
     assert!(proxied.contains("com.apple.security.root") && proxied.contains("x-apple-aspen-config"), "{proxied}");
-    assert!(engine.setup_qr().unwrap().contains("<svg"));
+    assert!(engine.setup_qr(false).unwrap().contains("<svg") && engine.setup_qr(true).unwrap().contains("<svg"));
     engine.set_lan(false).await.unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(TcpStream::connect((ip, engine.port())).await.is_err());

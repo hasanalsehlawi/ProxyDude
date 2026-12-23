@@ -30,6 +30,7 @@ function notify(text) {
 
 // Lucide icons (ISC licence), static markup only.
 const ICONS = {
+"star": "<path d=\"M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z\"/>",
 "pin": "<path d=\"M12 17v5\"/> <path d=\"M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z\"/>",
 "crosshair": "<circle cx=\"12\" cy=\"12\" r=\"10\"/> <line x1=\"22\" x2=\"18\" y1=\"12\" y2=\"12\"/> <line x1=\"6\" x2=\"2\" y1=\"12\" y2=\"12\"/> <line x1=\"12\" x2=\"12\" y1=\"6\" y2=\"2\"/> <line x1=\"12\" x2=\"12\" y1=\"22\" y2=\"18\"/>",
 "external-link": "<path d=\"M15 3h6v6\"/> <path d=\"M10 14 21 3\"/> <path d=\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\"/>",
@@ -1967,6 +1968,10 @@ function multiMenu(cell, rules) {
       render();
     }, { icon: 'pin' }],
     [`Save ${noun}…`, () => exportChosen(true), { shortcut: '⇧⌘S' }],
+    ['Add to Favorites', null, { icon: 'star', submenu: [
+      ...(hosts.size === 1 ? [[isFav('host', [...hosts][0]) ? 'Remove Domain from Favorites' : `Pin Domain ${[...hosts][0]}`, () => toggleFav('host', [...hosts][0]), {}]] : []),
+      ...(one && f.method !== 'CONNECT' ? [[isFav('req', reqKey(f)) ? 'Remove Request from Favorites' : 'Pin This Request', () => toggleFav('req', reqKey(f)), {}]] : []),
+      [`Save ${noun} to Favorites…`, () => saveFavoriteSheet(rows.map((r) => r.id)), {}]] }],
     '---',
     ['Tools', null, { icon: 'settings', submenu: [
       tool('Mock This Endpoint…', () => mockSheet(f), !one || f.method === 'CONNECT'),
@@ -2320,20 +2325,22 @@ run(async () => {
     await showStatus();
     return notify('Wi-Fi access is on');
   }
-  if (choice === 'off' || !lanRemembered) return;
+  if (choice === 'off') return;
   const remember = el('input', { type: 'checkbox' });
   const decide = (on) => async () => {
     if (remember.checked) localStorage.setItem('lanChoice', on ? 'on' : 'off');
     await invoke('set_lan', { on });
     if (on) await showStatus();
     $('sheet').close();
+    if (on) wizard('ios');
   };
-  sheet('Turn Wi-Fi access back on?',
-    el('p', { className: 'help', textContent: 'Wi-Fi access was on last time. Keep it on so your phone can connect, or leave it off. Anyone on the network could use ProxyDude while it is on.' }),
+  sheet('Connect real devices?',
+    el('p', { className: 'help', textContent: 'To capture traffic from a real iPhone, iPad or Android phone, ProxyDude must accept connections from your Wi-Fi network. This is off by default, and anyone on the same network could use the proxy while it is on. Turn it on only on a network you trust.' }),
+    el('p', { className: 'help', textContent: 'Choosing Turn on opens the Connect a Device guide next. If you only debug this Mac or a simulator, choose Not now.' }),
     el('label', { className: 'check' }, remember, ' Remember my choice (change it in Settings)'),
     el('div', { className: 'row' },
-      button('Turn on', decide(true), { className: 'primary' }),
-      button('Keep off', decide(false))));
+      button('Turn on and connect a device', decide(true), { className: 'primary' }),
+      button('Not now', decide(false))));
 })();
 
 const tick = run(refresh);
@@ -2377,7 +2384,7 @@ async function wizard(which = platform) {
     names.length ? `Receiving traffic from ${names.join(', ')}.` : hint);
   let qr = null;
   if (lan) {
-    const svg = await invoke('setup_qr').catch(() => null);
+    const svg = await invoke('setup_qr', { ios: which === 'ios' }).catch(() => null);
     if (svg) qr = el('img', { className: 'qr', alt: 'QR code of the setup page', src: `data:image/svg+xml;utf8,${encodeURIComponent(svg)}` });
   }
   const setupUrl = `http://${lan}:${port}/`;
@@ -2406,8 +2413,12 @@ async function wizard(which = platform) {
     ios: [wifi,
       step(2, false, 'Set the proxy on the iPhone', lan
         ? ['Settings > Wi-Fi > (i) next to your network > Configure Proxy > Manual. Server ', code(lan), ', port ', code(port), '. iOS does not let a profile or app set this for you.'] : 'Needs the address from step 1.'),
-      install(el('span', {}, 'iPhone: tap Download profile, then Allow. Open Settings > Profile Downloaded > Install. Then Settings > General > About > Certificate Trust Settings > turn ProxyDude on. Use Safari.')),
-      seen(peers, 'Open any app or website on the iPhone; it appears here.')],
+      step(3, false, 'Download the certificate profile', lan
+        ? [el('span', {}, 'Scan this code with the iPhone Camera and open the link in Safari, or open ', code(`${setupUrl}ProxyDude.mobileconfig`), '. Tap Allow when Safari asks to download a configuration profile.'), qr, copy]
+        : 'Needs the address from step 1.'),
+      step(4, false, 'Install the profile', 'Open Settings. Tap Profile Downloaded near the top, or go to General > VPN & Device Management > ProxyDude certificate. Tap Install, enter your passcode, then Install again. It says "Not Signed"; that is expected.'),
+      step(5, false, 'Trust the certificate', 'Settings > General > About > Certificate Trust Settings > turn on ProxyDude Root CA, then tap Continue. Without this, HTTPS stays unreadable.'),
+      step(6, peers.length > 0, 'Check the connection', peers.length ? `Receiving traffic from ${peers.join(', ')}.` : 'Open any app or website on the iPhone; it appears here.')],
     android: [auto(), wifi,
       step(2, false, 'Set the proxy on the phone', lan
         ? ['Settings > Wi-Fi > your network > Advanced > Proxy > Manual. Host ', code(lan), ', port ', code(port), '.'] : 'Needs the address from step 1.'),

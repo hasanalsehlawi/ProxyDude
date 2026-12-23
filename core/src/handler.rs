@@ -424,6 +424,8 @@ impl Handler {
                          <key>PayloadIdentifier</key><string>dev.proxydude.ca.profile</string>\
                          <key>PayloadUUID</key><string>6B1F5E52-0C55-4C0B-9A52-0F1D6E7A4A10</string>\
                          <key>PayloadDisplayName</key><string>ProxyDude certificate</string>\
+                         <key>PayloadOrganization</key><string>ProxyDude</string>\
+                         <key>PayloadDescription</key><string>Installs the ProxyDude root certificate so HTTPS traffic can be inspected.</string>\
                          <key>PayloadContent</key><array><dict>\
                          <key>PayloadType</key><string>com.apple.security.root</string>\
                          <key>PayloadVersion</key><integer>1</integer>\
