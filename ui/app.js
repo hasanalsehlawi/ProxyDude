@@ -2481,7 +2481,7 @@ async function settings() {
     row('Trust in iOS Simulator', 'Install it in the booted simulator.', button('Install', async () => { await invoke('trust_simulator'); notify('Certificate installed in the Simulator'); })),
     row('Other devices', 'Step-by-step setup for iPhone, Android, Simulator and Mac.', button('Connect a device…', () => wizard())),
     el('h3', { textContent: 'About' }),
-    row('Proxy address', `Listening on 127.0.0.1:${port}.`, null)));
+    row('Proxy address', lan ? `Listening on ${lan}:${port}, and on 127.0.0.1:${port} on this Mac.` : `Listening on 127.0.0.1:${port}, on this Mac only.`, null)));
 }
 
 /* Columns: choose, resize and sort */
