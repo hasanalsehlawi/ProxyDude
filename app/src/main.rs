@@ -136,6 +136,16 @@ fn saved_delete(app: AppHandle, name: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn get_keep_history(core: Core) -> bool {
+    core.keep_history()
+}
+
+#[tauri::command]
+fn set_keep_history(core: Core, on: bool) -> Result<(), String> {
+    core.set_keep_history(on)
+}
+
+#[tauri::command]
 fn test_rule(pattern: String, regex: bool, subpaths: bool, method: String, sample_method: String, sample_url: String) -> Result<Value, String> {
     let scope = proxydude_core::rules::Scope { method, regex, subpaths, ..Default::default() };
     scope.check(&pattern)?;
@@ -324,6 +334,8 @@ fn main() {
             save_session,
             open_session,
             test_rule,
+            get_keep_history,
+            set_keep_history,
             saved_list,
             saved_add,
             saved_open,
@@ -355,7 +367,14 @@ fn main() {
                 .unwrap_or(9090);
             match tauri::async_runtime::block_on(Engine::start(&dir, port, vec![])) {
                 Ok(engine) => {
-                    app.manage(Arc::new(engine));
+                    engine.restore_history();
+                    let engine = Arc::new(engine);
+                    let saver = engine.clone();
+                    std::thread::spawn(move || loop {
+                        std::thread::sleep(std::time::Duration::from_secs(30));
+                        let _ = saver.save_history();
+                    });
+                    app.manage(engine);
                 }
                 Err(e) => {
                     let message = format!("Could not start the proxy on port {port}: {e}");
@@ -382,9 +401,11 @@ fn main() {
         // Never leave the Mac pointing at a proxy that is no longer running.
         if let RunEvent::Exit = event
             && let Some(core) = app.try_state::<Arc<Engine>>()
-            && let Err(e) = core.set_system_proxy(false)
         {
-            eprintln!("could not restore the system proxy: {e}");
+            let _ = core.save_history();
+            if let Err(e) = core.set_system_proxy(false) {
+                eprintln!("could not restore the system proxy: {e}");
+            }
         }
     });
 }

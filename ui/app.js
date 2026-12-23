@@ -2363,6 +2363,7 @@ $('sheet').addEventListener('close', () => clearInterval(wizardTimer));
 
 async function settings() {
   const { port, systemProxy, lan } = await invoke('status');
+  const keepHistory = await invoke('get_keep_history');
   const row = (title, text, control) =>
     el('div', { className: 'setting' }, el('div', {}, el('b', { textContent: title }), el('p', { textContent: text })), control);
   const switchFor = (checked, onchange) => {
@@ -2385,6 +2386,8 @@ async function settings() {
       select.onchange = () => (select.value === 'ask' ? localStorage.removeItem('lanChoice') : localStorage.setItem('lanChoice', select.value));
       return select;
     })()),
+    row('Keep traffic after restart', 'Save captured requests to this Mac (readable only by you) and load them next time. Off by default, since they can contain tokens and passwords.',
+      switchFor(keepHistory, (on) => invoke('set_keep_history', { on }))),
     el('h3', { textContent: 'Appearance' }),
     row('Font', 'IDE uses a monospace code font; System uses the macOS interface font.', (() => {
       const select = el('select', {}, el('option', { value: 'ide', textContent: 'IDE (monospace)' }), el('option', { value: 'system', textContent: 'System' }));

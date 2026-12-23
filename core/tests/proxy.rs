@@ -532,3 +532,27 @@ async fn local_rules_use_method_regex_folder_and_message() {
     assert!(escape.starts_with("HTTP/1.1 404") && !escape.contains("secret"), "{escape}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn traffic_is_kept_across_restarts_only_when_asked() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("proxydude-keep-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let har = dir.join("in.har");
+    let first = Engine::start(&dir, 0, vec![]).await.unwrap();
+    fs::write(&har, r#"{"log":{"version":"1.2","entries":[{"startedDateTime":"2024-01-01T00:00:00.000Z","time":5,"request":{"method":"GET","url":"http://a.invalid/x","headers":[]},"response":{"status":200,"headers":[],"content":{"size":0,"mimeType":"text/plain"}}}]}}"#).unwrap();
+    first.import(&har).unwrap();
+    assert_eq!(first.list("").len(), 1);
+    // Off: nothing is written.
+    first.save_history().unwrap();
+    assert!(!dir.join("history.proxydude").exists());
+    first.set_keep_history(true).unwrap();
+    let mode = fs::metadata(dir.join("history.proxydude")).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    drop(first);
+    let second = Engine::start(&dir, 0, vec![]).await.unwrap();
+    second.restore_history();
+    assert_eq!(second.list("").len(), 1);
+    second.set_keep_history(false).unwrap();
+    assert!(!dir.join("history.proxydude").exists());
+}

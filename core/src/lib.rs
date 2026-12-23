@@ -38,6 +38,7 @@ use std::{
     process::Command,
     sync::{Arc, Mutex, RwLock},
 };
+use std::os::unix::fs::OpenOptionsExt;
 use store::Store;
 use tokio::{net::TcpListener, runtime::Handle, task::JoinHandle};
 
@@ -553,6 +554,51 @@ impl Engine {
 
     /// Saves the traffic as a ProxyDude session, or as HAR for other tools.
     /// `ids` limits the export to those requests.
+    /// Whether traffic is kept on disk between runs.
+    pub fn keep_history(&self) -> bool {
+        self.dir.join("keep-history").exists()
+    }
+
+    pub fn set_keep_history(&self, on: bool) -> Result<(), String> {
+        if on {
+            fs::write(self.dir.join("keep-history"), b"").map_err(|e| e.to_string())?;
+            self.save_history()
+        } else {
+            let _ = fs::remove_file(self.dir.join("keep-history"));
+            let _ = fs::remove_file(self.dir.join("history.proxydude"));
+            Ok(())
+        }
+    }
+
+    /// Writes the current traffic for the next launch (owner-only), when kept.
+    pub fn save_history(&self) -> Result<(), String> {
+        if !self.keep_history() {
+            return Ok(());
+        }
+        let flows = self.shared.store.filter("", Flow::clone);
+        let bytes = serde_json::to_vec(&json!({ "proxydude": 1, "flows": flows })).map_err(|e| e.to_string())?;
+        let (tmp, path) = (self.dir.join("history.tmp"), self.dir.join("history.proxydude"));
+        let mut file = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut file, &bytes).map_err(|e| e.to_string())?;
+        fs::rename(tmp, path).map_err(|e| e.to_string())
+    }
+
+    /// Reloads the traffic kept by the last run.
+    pub fn restore_history(&self) {
+        if !self.keep_history() {
+            return;
+        }
+        let Ok(bytes) = fs::read(self.dir.join("history.proxydude")) else { return };
+        let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) else { return };
+        let Ok(flows) = serde_json::from_value::<Vec<Flow>>(value["flows"].take()) else { return };
+        for mut flow in flows {
+            if matches!(flow.state, State::Paused | State::Pending) {
+                flow.state = State::Error;
+            }
+            self.shared.store.add(flow);
+        }
+    }
+
     pub fn export(&self, path: &Path, ids: Option<&[u64]>) -> Result<(), String> {
         let mut flows = self.shared.store.filter("", Flow::clone);
         if let Some(ids) = ids {
