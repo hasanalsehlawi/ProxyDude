@@ -519,3 +519,7 @@ header { height: 40px; }
 .tool.labeled { height: auto; padding: 4px 12px 4px 10px; gap: 6px; font-size: 12px; line-height: 16px; }
 .tool.labeled svg { width: 13px; height: 13px; }
 header .pill, header .tool.labeled { box-sizing: border-box; height: 26px; min-height: 26px; padding-top: 0; padding-bottom: 0; line-height: 1; }
+
+/* IDE font everywhere, including pseudo-elements, placeholders, native controls and dialogs */
+html[data-font="ide"] *::before, html[data-font="ide"] *::after, html[data-font="ide"] ::placeholder,
+html[data-font="ide"] option, html[data-font="ide"] dialog, html[data-font="ide"] ::backdrop { font-family: var(--mono) !important; font-variant-ligatures: none; }
