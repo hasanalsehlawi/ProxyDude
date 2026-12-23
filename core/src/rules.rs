@@ -49,6 +49,9 @@ fn on() -> bool {
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Rules {
     pub ssl_hosts: Vec<String>,
+    /// Whole features switched off: `ssl`, `mocks`, `mapLocal`, `mapRemote`, `breakpoints`, `scripts`,
+    /// `block`, `allow`, `throttles` or `dns`. Their rules are kept but ignored.
+    pub off: Vec<String>,
     /// Entries of `ssl_hosts` that are switched off.
     pub ssl_disabled: Vec<String>,
     pub map_local: Vec<MapLocal>,
@@ -153,6 +156,11 @@ pub struct Breakpoint {
 }
 
 impl Rules {
+    /// Whether a feature is switched on.
+    pub fn active(&self, feature: &str) -> bool {
+        !self.off.iter().any(|f| f == feature)
+    }
+
     pub fn load(path: &Path) -> io::Result<Self> {
         match fs::read(path) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
@@ -165,7 +173,7 @@ impl Rules {
 impl Rules {
     /// Whether HTTPS to `host` is decrypted: listed and not switched off.
     pub fn ssl_on(&self, host: &str) -> bool {
-        self.ssl_hosts.iter().any(|p| !self.ssl_disabled.contains(p) && matches(p, host))
+        self.active("ssl") && self.ssl_hosts.iter().any(|p| !self.ssl_disabled.contains(p) && matches(p, host))
     }
 }
 
@@ -285,6 +293,12 @@ mod tests {
         assert_eq!(headers, vec![("X-A".to_string(), "1".to_string())]);
         let (status, headers, _) = parse_message("{\"a\":1}");
         assert_eq!((status, headers[0].1.as_str()), (200, "application/json"));
+    }
+
+    #[test]
+    fn switched_off_features_are_ignored() {
+        let rules = Rules { ssl_hosts: vec!["a.io".into()], off: vec!["ssl".into()], ..Rules::default() };
+        assert!(!rules.ssl_on("a.io") && rules.active("mocks"));
     }
 
     #[test]

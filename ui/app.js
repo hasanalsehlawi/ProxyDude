@@ -1556,6 +1556,16 @@ function ruleEditor(category, rules, index, save) {
   sheet(`${index == null ? 'New' : 'Edit'} ${category.title.replace(/s$/, '').toLowerCase()}`, root);
 }
 
+const FEATURES = new Set(['ssl', 'mocks', 'mapLocal', 'mapRemote', 'breakpoints', 'scripts', 'block', 'allow', 'throttles', 'dns']);
+let featureRules = null; // the rules object of the open Rules sheet
+const featureOn = (id) => !(featureRules?.off ?? []).includes(id);
+let featureSave = null;
+function featureSwitch(id) {
+  const input = el('input', { type: 'checkbox', checked: featureOn(id), role: 'switch', ariaLabel: `Turn ${id} on or off` });
+  input.onchange = run(() => featureSave({ off: input.checked ? featureRules.off.filter((f) => f !== id) : [...new Set([...featureRules.off, id])] }));
+  return el('label', { className: 'switch feature-switch', title: 'Turn this whole feature on or off' }, el('span', { textContent: featureOn(id) ? 'On' : 'Off' }), input);
+}
+
 async function rulesView(open = ruleCategory) {
   ruleCategory = open;
   const rules = await invoke('get_rules');
@@ -1570,13 +1580,16 @@ async function rulesView(open = ruleCategory) {
   };
   const count = (c) => (c.local ? highlights.length : c.key ? rules[c.key].length : (rules.upstream ? 1 : 0) + (rules.socksPort ? 1 : 0));
   const category = CATEGORIES.find((c) => c.id === open);
+  featureRules = rules;
+  featureSave = save;
 
   const nav = el('nav', { className: 'rules-nav', 'aria-label': 'Rule types' }, ...CATEGORIES.map((c) =>
     button('', () => rulesView(c.id), { className: `rules-tab${c.id === open ? ' active' : ''}` })));
   nav.querySelectorAll('button').forEach((b, i) => {
     const n = count(CATEGORIES[i]);
     b.append(el('span', { textContent: CATEGORIES[i].title }));
-    if (n) b.append(el('small', { textContent: n }));
+    if (FEATURES.has(CATEGORIES[i].id) && !featureOn(CATEGORIES[i].id)) { b.append(el('small', { className: 'offtag', textContent: 'off' })); b.classList.add('muted'); }
+    else if (n) b.append(el('small', { textContent: n }));
   });
 
   let body;
@@ -1654,8 +1667,11 @@ async function rulesView(open = ruleCategory) {
 
   $('sheet').classList.add('wide');
   sheet('Rules', el('div', { className: 'rules' }, nav,
-    el('div', { className: 'rules-pane' }, el('h2', { textContent: category.title }),
-      el('p', { className: 'help', textContent: category.help }), error, ...body)));
+    el('div', { className: 'rules-pane' },
+      el('div', { className: 'pane-head' }, el('h2', { textContent: category.title }),
+        category.key && !category.local && FEATURES.has(category.id) ? featureSwitch(category.id) : null),
+      el('p', { className: 'help', textContent: category.help }), error,
+      el('div', { className: `feature${category.key && !featureOn(category.id) ? ' off' : ''}` }, ...body))));
 }
 
 /* Context menu */
@@ -2463,7 +2479,10 @@ async function indicators() {
   const [rules, state] = await Promise.all([invoke('get_rules'), invoke('system_proxy_state')]);
   const chip = (text, tone, title, onclick) =>
     el('button', { type: 'button', className: `ind ${tone}`, textContent: text, title, onclick: run(onclick) });
-  const local = rules.mapLocal.length + rules.mocks.length;
+  const live = (id, list) => (rules.off.includes(id) ? 0 : list.filter((r) => r.enabled !== false).length);
+  const local = live('mapLocal', rules.mapLocal) + live('mocks', rules.mocks);
+  const remote = live('mapRemote', rules.mapRemote);
+  const stops = live('breakpoints', rules.breakpoints);
   const sys = { on: ['System proxy on', 'green', 'ProxyDude is the system proxy'],
     overridden: ['System proxy overridden', 'orange', 'Another app or setting changed the system proxy. Click to set it again.'],
     off: ['System proxy off', 'off', 'Click to open Settings'] }[state] ?? ['System proxy off', 'off', ''];
@@ -2476,9 +2495,9 @@ async function indicators() {
       }
       return settings();
     }),
-    chip(`Map Local ${local || 'off'}`, local ? 'blue' : 'off', 'Mock and Map Local rules', () => rulesView(local && !rules.mapLocal.length ? 'mocks' : 'mapLocal')),
-    chip(`Map Remote ${rules.mapRemote.length || 'off'}`, rules.mapRemote.length ? 'blue' : 'off', 'Map Remote rules', () => rulesView('mapRemote')),
-    chip(`Breakpoints ${rules.breakpoints.length || 'off'}`, rules.breakpoints.length ? 'purple' : 'off', 'Breakpoint rules', () => rulesView('breakpoints')),
+    chip(`Map Local ${local || 'off'}`, local ? 'blue' : 'off', 'Mock and Map Local rules', () => rulesView(rules.mapLocal.length || !rules.mocks.length ? 'mapLocal' : 'mocks')),
+    chip(`Map Remote ${remote || 'off'}`, remote ? 'blue' : 'off', 'Map Remote rules', () => rulesView('mapRemote')),
+    chip(`Breakpoints ${stops || 'off'}`, stops ? 'purple' : 'off', 'Breakpoint rules', () => rulesView('breakpoints')),
     chip(rules.noCache ? 'Caching disabled' : 'Caching on', rules.noCache ? 'orange' : 'off',
       'Click to turn cache bypass on or off', async () => {
         await invoke('set_rules', { rules: { ...rules, noCache: !rules.noCache } });

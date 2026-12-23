@@ -460,3 +460,10 @@ button { white-space: nowrap; }
 .pbtns { flex-wrap: nowrap; }
 .pline strong { display: inline-flex; align-items: center; gap: 6px; }
 .copybtn { padding: 1px 8px; font-size: 11px; }
+
+.pane-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pane-head h2 { margin: 0; }
+.feature-switch { gap: 8px; font-size: 12px; }
+.feature.off { opacity: .5; }
+.rules-tab.muted { color: var(--dim); }
+.rules-tab .offtag { background: var(--hover); border-radius: 8px; padding: 0 6px; }

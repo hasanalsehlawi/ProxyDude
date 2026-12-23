@@ -93,6 +93,7 @@ pub async fn dial(rules: &Rules, host: &str, port: u16) -> io::Result<TcpStream>
     let host = rules
         .dns
         .iter()
+        .filter(|_| rules.active("dns"))
         .find(|d| matches(&d.host, host))
         .map_or(host, |d| &d.address);
     let Some((socks, proxy)) = upstream(rules)? else {

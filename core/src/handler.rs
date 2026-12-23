@@ -336,8 +336,8 @@ impl Handler {
             headers.insert("pragma", HeaderValue::from_static("no-cache"));
         }
         let url = uri.to_string();
-        let blocked = any(&rules.block, &url);
-        if !blocked && !rules.allow.is_empty() && !any(&rules.allow, &url) {
+        let blocked = rules.active("block") && any(&rules.block, &url);
+        if !blocked && rules.active("allow") && !rules.allow.is_empty() && !any(&rules.allow, &url) {
             return req.into();
         }
         self.flow = self.shared.store.add(Flow {
@@ -364,7 +364,7 @@ impl Handler {
             )
             .into();
         }
-        if let Some(rule) = rules.throttles.iter().find(|t| matches(&t.pattern, &url)) {
+        if let Some(rule) = rules.throttles.iter().filter(|_| rules.active("throttles")).find(|t| matches(&t.pattern, &url)) {
             self.limit = rule.kbps;
             tokio::time::sleep(Duration::from_millis(rule.latency_ms.min(60_000))).await;
         }
@@ -537,12 +537,12 @@ impl Handler {
             format!("https://{}/", authority.host()),
             format!("https://{authority}/"),
         ];
-        let blocked = urls.iter().any(|u| any(&rules.block, u));
+        let blocked = rules.active("block") && urls.iter().any(|u| any(&rules.block, u));
         if !blocked && rules.ssl_on(host) {
             return req.into();
         }
         let visible =
-            blocked || rules.allow.is_empty() || urls.iter().any(|u| any(&rules.allow, u));
+            blocked || !rules.active("allow") || rules.allow.is_empty() || urls.iter().any(|u| any(&rules.allow, u));
         let flow = Flow {
             time: now(),
             method: "CONNECT".into(),
@@ -583,12 +583,12 @@ impl Handler {
         let stops: Vec<_> = rules
             .breakpoints
             .iter()
-            .filter(|b| b.enabled && b.scope.hit(&b.pattern, req.method().as_str(), &url))
+            .filter(|b| rules.active("breakpoints") && b.enabled && b.scope.hit(&b.pattern, req.method().as_str(), &url))
             .collect();
         self.response_breakpoint = stops.iter().any(|b| b.response);
         let (mut parts, mut body) = req.into_parts();
 
-        if rules.scripts.iter().any(|s| matches(&s.pattern, &url)) {
+        if rules.active("scripts") && rules.scripts.iter().any(|s| matches(&s.pattern, &url)) {
             let original = read_all(body).await?;
             let headers = to_pairs(&parts.headers);
             let shown = decode_body(&original, &headers);
@@ -630,7 +630,7 @@ impl Handler {
         self.sent = (parts.method.to_string(), parts.uri.to_string());
 
         let url = parts.uri.to_string();
-        if let Some(mock) = rules.mocks.iter().find(|m| m.enabled && m.scope.hit(&m.pattern, parts.method.as_str(), &url)) {
+        if let Some(mock) = rules.mocks.iter().find(|m| rules.active("mocks") && m.enabled && m.scope.hit(&m.pattern, parts.method.as_str(), &url)) {
             store.update(id, |f| f.edits.push("Mock".into()));
             let sent = read_all(body).await?;
             store.update(id, |f| f.set_req_body(sent));
@@ -648,7 +648,7 @@ impl Handler {
             }
             return Ok(self.response(response).await.into());
         }
-        if let Some(rule) = rules.map_local.iter().find(|r| r.enabled && r.scope.hit(&r.pattern, parts.method.as_str(), &url)) {
+        if let Some(rule) = rules.map_local.iter().find(|r| rules.active("mapLocal") && r.enabled && r.scope.hit(&r.pattern, parts.method.as_str(), &url)) {
             store.update(id, |f| f.edits.push("Map Local".into()));
             let sent = read_all(body).await?;
             store.update(id, |f| f.set_req_body(sent));
@@ -684,7 +684,7 @@ impl Handler {
             };
             return Ok(self.response(response).await.into());
         }
-        if let Some(rule) = rules.map_remote.iter().find(|r| r.enabled && r.scope.hit(&r.pattern, parts.method.as_str(), &url)) {
+        if let Some(rule) = rules.map_remote.iter().find(|r| rules.active("mapRemote") && r.enabled && r.scope.hit(&r.pattern, parts.method.as_str(), &url)) {
             parts.uri = map_remote(&parts.uri, &rule.target)?;
             store.update(id, |f| f.edits.push("Map Remote".into()));
             parts.headers.remove(HOST);
@@ -716,7 +716,7 @@ impl Handler {
             parts.headers.insert("cache-control", HeaderValue::from_static("no-store"));
         }
         let (method, url) = self.sent.clone();
-        if rules.scripts.iter().any(|s| matches(&s.pattern, &url)) {
+        if rules.active("scripts") && rules.scripts.iter().any(|s| matches(&s.pattern, &url)) {
             let original = match read_all(body).await {
                 Ok(bytes) => bytes,
                 Err(error) => return self.fail(error),
