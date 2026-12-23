@@ -3,6 +3,7 @@ const { invoke } = window.__TAURI__.core;
 
 const $ = (id) => document.getElementById(id);
 let flows = [];
+let sideFlows = []; // everything captured, so the sidebar is not narrowed by the search box or filters
 let selected = null;
 /** Ids chosen with drag, shift-click or cmd-click; `selected` is the one shown in the inspector. */
 let picked = new Set();
@@ -353,7 +354,7 @@ function renderSidebar() {
     map.set(key, entry);
   };
   const openedFiles = new Map();
-  for (const f of flows) {
+  for (const f of sideFlows) {
     if (f.origin) {
       openedFiles.set(f.origin, (openedFiles.get(f.origin) ?? 0) + 1);
       continue;
@@ -371,7 +372,7 @@ function renderSidebar() {
     }, { className: `source${source === key ? ' active' : ''}`, title: label });
     node.oncontextmenu = (e) => {
       e.preventDefault();
-      const ids = flows.filter((f) => inSource(f, key)).map((f) => f.id);
+      const ids = sideFlows.filter((f) => inSource(f, key)).map((f) => f.id);
       const what = key.includes('\t') ? `${label} on ${key.split('\t')[0].split(':').slice(1).join(':')}` : label;
       const host = key.startsWith('host:') ? key.slice(5) : null;
       openMenu(e.clientX, e.clientY, {}, [
@@ -447,7 +448,7 @@ function renderSidebar() {
     return [head,
       subhead('Pinned', !pinShut, () => { collapsed.Pinned = !pinShut; saveSide(); renderSidebar(); }, favs.length || ''),
       ...(pinShut ? [] : favs.length ? favs.map(({ kind, value }) => {
-        const total = flows.filter((f) => !f.origin && favKey(f, kind) === value).length;
+        const total = sideFlows.filter((f) => !f.origin && favKey(f, kind) === value).length;
         const node = item(`fav:${kind}:${value}`, value, total, false);
         node.oncontextmenu = (e) => {
           e.preventDefault();
@@ -488,7 +489,7 @@ function renderSidebar() {
         e.preventDefault();
         e.stopPropagation();
         openMenu(e.clientX, e.clientY, {}, [['Close file', async () => {
-          for (const f of flows.filter((x) => x.origin === name)) await invoke('delete_flow', { id: f.id });
+          for (const f of sideFlows.filter((x) => x.origin === name)) await invoke('delete_flow', { id: f.id });
           picked = new Set();
           selected = detail = null;
           inspector();
@@ -518,7 +519,7 @@ function renderSidebar() {
     };
     return node;
   });
-  $('sidebar').replaceChildren(item('all', 'All traffic', flows.filter((f) => !f.origin).length), ...wrapped);
+  $('sidebar').replaceChildren(item('all', 'All traffic', sideFlows.filter((f) => !f.origin).length), ...wrapped);
 }
 
 $('sidefilter').oninput = () => {
@@ -781,7 +782,9 @@ let announced = new Set();
 
 async function refresh() {
   flows = await invoke('list', { query: $('search').value, reqHeaders: headerNames('req'), resHeaders: headerNames('res') });
-  const next = JSON.stringify(flows);
+  const narrowed = $('search').value || headerNames('req').length || headerNames('res').length;
+  sideFlows = narrowed ? await invoke('list', { query: '', reqHeaders: [], resHeaders: [] }) : flows;
+  const next = JSON.stringify([flows, narrowed ? sideFlows : 0]);
   if (next !== listed) render();
   listed = next;
   // Jump to a request that just stopped at a breakpoint so it can be edited right away.
