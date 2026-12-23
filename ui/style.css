@@ -532,3 +532,13 @@ header .pill, header .tool.labeled { box-sizing: border-box; height: 26px; min-h
 .seg-btn:active { filter: brightness(.9); }
 header .bar { gap: 8px; }
 button.danger:not(.menu *) { background: #ff453a; border-color: #ff453a; color: #fff; }
+
+/* macOS-style segmented control */
+.seg { gap: 0; padding: 2px; border: 0; border-radius: 8px; overflow: visible; background: color-mix(in srgb, var(--text) 10%, var(--panel)); }
+.seg-btn { position: relative; padding: 0 14px; border-radius: 6px; color: var(--text); font-weight: 500; }
+.seg-btn + .seg-btn { border-left: 0; }
+.seg-btn + .seg-btn::before { content: ""; position: absolute; left: -1px; top: 5px; bottom: 5px; width: 1px; background: var(--line); transition: opacity .12s; }
+.seg-btn:hover, .seg-btn:active { background: var(--accent); color: #fff; filter: none; }
+.seg-btn:hover svg, #compose.seg-btn:hover svg, #clear.seg-btn:hover svg { color: #fff; }
+#clear.seg-btn:hover { background: var(--accent); color: #fff; }
+.seg-btn:hover::before, .seg-btn:hover + .seg-btn::before { opacity: 0; }
