@@ -454,3 +454,9 @@ th.ghost .grip { display: none; }
 .source.saved { padding-left: 30px; }
 .sidehint { margin: 2px 12px 6px 30px; color: var(--dim); font-size: 11px; line-height: 1.4; }
 .sidelink { margin: 0 12px 8px 30px; border: 0; background: none; box-shadow: none; color: var(--accent); padding: 0; text-align: left; }
+
+button { white-space: nowrap; }
+.popover { width: 320px; }
+.pbtns { flex-wrap: nowrap; }
+.pline strong { display: inline-flex; align-items: center; gap: 6px; }
+.copybtn { padding: 1px 8px; font-size: 11px; }

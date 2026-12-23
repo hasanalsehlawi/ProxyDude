@@ -2035,14 +2035,16 @@ $('compose').onclick = run(() => composer());
 $('address').onclick = run((e) => {
   if (menu) return closeMenu();
   const box = $('address').getBoundingClientRect();
-  const line = (label, value) => el('div', { className: 'pline' }, el('span', { textContent: label }), el('strong', { textContent: value }));
+  const line = (label, value, copyable) => el('div', { className: 'pline' }, el('span', { textContent: label }),
+    el('strong', {}, el('span', { textContent: value }),
+      ...(copyable ? [button('Copy', async () => { await navigator.clipboard.writeText(value); notify(`Copied ${value}`); }, { className: 'copybtn', title: `Copy ${label}` })] : [])));
   closeMenu();
   menu = el('div', { className: 'menu popover', role: 'dialog', ariaLabel: 'Proxy status' },
-    line('IP', proxyInfo.ip),
+    line('IP', proxyInfo.ip, true),
     line('Proxy Port', String(proxyInfo.port)),
     line('Reachable from', proxyInfo.lan ? 'Wi-Fi and this Mac' : 'This Mac only'),
     el('div', { className: 'pbtns' },
-      button('Connect a Device…', () => { closeMenu(); wizard(); }, { className: 'primary' }),
+      button('Connect a device…', () => { closeMenu(); wizard(); }, { className: 'primary' }),
       button('Settings…', () => { closeMenu(); settings(); })));
   menu.style.left = `${Math.max(8, box.left + box.width / 2 - 140)}px`;
   menu.style.top = `${box.bottom + 8}px`;
