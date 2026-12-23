@@ -605,6 +605,9 @@ impl Engine {
             }
             _ => importers::parse(&bytes)?,
         };
+        if flows.is_empty() {
+            return Err("No requests were found in this file.".into());
+        }
         for mut flow in flows {
             if matches!(flow.state, State::Paused | State::Pending) {
                 flow.state = State::Error;

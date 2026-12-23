@@ -123,7 +123,8 @@ fn base64_of(v: &Value) -> Vec<u8> {
 fn proxyman(files: &[(String, Vec<u8>)]) -> Vec<Flow> {
     let mut entries: Vec<(u64, &Vec<u8>)> = files
         .iter()
-        .filter_map(|(n, d)| Some((n.strip_prefix("request_")?.trim().parse().ok()?, d)))
+        // `request_<index>` or, in newer versions, `request_<index>_<id>`.
+        .filter_map(|(n, d)| Some((n.strip_prefix("request_")?.split('_').next()?.trim().parse().ok()?, d)))
         .collect();
     entries.sort_by_key(|(n, _)| *n);
     entries
@@ -308,7 +309,7 @@ mod tests {
         let entry = br#"{"request":{"method":{"name":"GET"},"fullPath":"/v1?a=b","host":"api.dev","isSSL":true,"port":443,
           "header":{"entries":[{"key":{"name":"Accept"},"value":"*/*","isEnabled":true},{"key":{"name":"X"},"value":"off","isEnabled":false}]},
           "bodyData":"aGk"},"response":{"status":{"code":404,"phrase":"Not Found"},"header":{"entries":[]},"bodyData":"bm8="}}"#;
-        let bytes = zip_of(&[("request_10", entry), ("request_2", entry), ("other", b"x")]);
+        let bytes = zip_of(&[("request_10_77", entry), ("request_2", entry), ("other", b"x")]);
         let flows = parse(&bytes).unwrap();
         assert_eq!(flows.len(), 2);
         let f = &flows[0];
