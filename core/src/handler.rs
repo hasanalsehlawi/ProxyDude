@@ -337,7 +337,7 @@ impl Handler {
         }
         let url = uri.to_string();
         let blocked = rules.active("block") && any(&rules.block, &url);
-        if !blocked && rules.active("allow") && !rules.allow.is_empty() && !any(&rules.allow, &url) {
+        if !blocked && (!self.shared.recording.load(std::sync::atomic::Ordering::Relaxed) || rules.active("allow") && !rules.allow.is_empty() && !any(&rules.allow, &url)) {
             return req.into();
         }
         self.flow = self.shared.store.add(Flow {
@@ -542,7 +542,9 @@ impl Handler {
             return req.into();
         }
         let visible =
-            blocked || !rules.active("allow") || rules.allow.is_empty() || urls.iter().any(|u| any(&rules.allow, u));
+            blocked
+            || self.shared.recording.load(std::sync::atomic::Ordering::Relaxed)
+                && (!rules.active("allow") || rules.allow.is_empty() || urls.iter().any(|u| any(&rules.allow, u)));
         let flow = Flow {
             time: now(),
             method: "CONNECT".into(),

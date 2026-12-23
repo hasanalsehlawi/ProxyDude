@@ -556,3 +556,18 @@ async fn traffic_is_kept_across_restarts_only_when_asked() {
     second.set_keep_history(false).unwrap();
     assert!(!dir.join("history.proxydude").exists());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn recording_can_be_paused_without_blocking_traffic() {
+    let dir = std::env::temp_dir().join(format!("proxydude-rec-{}", std::process::id()));
+    let engine = Engine::start(&dir, 0, vec![]).await.unwrap();
+    let up = upstream(None).await;
+    let url = format!("http://127.0.0.1:{up}/x");
+    engine.set_recording(false);
+    let reply = raw(engine.port(), format!("GET {url} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")).await;
+    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+    assert!(engine.list("").is_empty());
+    engine.set_recording(true);
+    raw(engine.port(), format!("GET {url} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")).await;
+    wait_for(&engine, "", 1).await;
+}

@@ -55,6 +55,8 @@ pub struct Shared {
     peers: Mutex<HashMap<String, String>>,
     /// App name by client connection.
     apps: Mutex<HashMap<SocketAddr, Option<String>>>,
+    /// When false, requests pass through without being recorded.
+    recording: std::sync::atomic::AtomicBool,
 }
 
 impl Shared {
@@ -189,6 +191,7 @@ impl Engine {
             rules: RwLock::new(Arc::new(Rules::load(&dir.join("rules.json"))?)),
             sockets: Mutex::default(),
             apps: Mutex::default(),
+            recording: std::sync::atomic::AtomicBool::new(true),
             port: listener.local_addr()?.port(),
             dir: dir.into(),
             lan_ip: RwLock::default(),
@@ -277,6 +280,14 @@ impl Engine {
         let url = format!("http://{ip}:{}/", self.port());
         let code = qrcode::QrCode::new(url).map_err(|e| e.to_string())?;
         Ok(code.render::<qrcode::render::svg::Color>().min_dimensions(200, 200).build())
+    }
+
+    pub fn recording(&self) -> bool {
+        self.shared.recording.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn set_recording(&self, on: bool) {
+        self.shared.recording.store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn port(&self) -> u16 {

@@ -7,7 +7,11 @@ use proxydude_core::{
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
-use tauri::{AppHandle, Manager, RunEvent, State};
+use tauri::{
+    AppHandle, Manager, RunEvent, State,
+    menu::{CheckMenuItem, CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder},
+    tray::TrayIconBuilder,
+};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 type Core<'a> = State<'a, Arc<Engine>>;
@@ -266,6 +270,109 @@ async fn trust_ca(core: Core<'_>) -> Result<(), String> {
     core.trust_ca()
 }
 
+const TOOLS: [(&str, &str); 10] = [
+    ("ssl", "SSL Proxying"), ("mocks", "Mock Responses"), ("mapLocal", "Map Local"), ("mapRemote", "Map Remote"),
+    ("breakpoints", "Breakpoints"), ("scripts", "Scripts"), ("block", "Block List"), ("allow", "Allow List"),
+    ("throttles", "Network Conditions"), ("dns", "DNS Overrides"),
+];
+
+fn copy_text(text: &str) {
+    use std::{io::Write, process::{Command, Stdio}};
+    if let Ok(mut child) = Command::new("/usr/bin/pbcopy").stdin(Stdio::piped()).spawn() {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(text.as_bytes());
+        }
+        let _ = child.wait();
+    }
+}
+
+fn listen_address(core: &Engine) -> (String, u16) {
+    (core.lan().map_or_else(|| "127.0.0.1".to_string(), |ip| ip.to_string()), core.port())
+}
+
+/// The menu bar icon: quick switches that work with the window closed.
+fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    let show = MenuItemBuilder::with_id("t_show", "Show ProxyDude").build(app)?;
+    let record = CheckMenuItemBuilder::with_id("t_record", "Record Traffic").checked(true).build(app)?;
+    let sys = CheckMenuItemBuilder::with_id("t_sys", "System Proxy").checked(false).build(app)?;
+    let copy_ip = MenuItemBuilder::with_id("t_copy_ip", "Copy IP").build(app)?;
+    let copy_addr = MenuItemBuilder::with_id("t_copy_addr", "Copy IP and port").build(app)?;
+    let listen = SubmenuBuilder::new(app, "Listening on 127.0.0.1:9090").item(&copy_ip).item(&copy_addr).build()?;
+    let mut tools = SubmenuBuilder::new(app, "Enable/Disable Tools");
+    let mut items: Vec<(&str, CheckMenuItem<tauri::Wry>)> = Vec::new();
+    for (id, label) in TOOLS {
+        let item = CheckMenuItemBuilder::with_id(format!("t_tool_{id}"), label).checked(true).build(app)?;
+        tools = tools.item(&item);
+        items.push((id, item));
+    }
+    let tools = tools.build()?;
+    let quit = MenuItemBuilder::with_id("t_quit", "Quit ProxyDude").build(app)?;
+    let sep = || PredefinedMenuItem::separator(app);
+    let menu = MenuBuilder::new(app)
+        .item(&show).item(&sep()?).item(&record).item(&sys).item(&sep()?).item(&listen).item(&tools).item(&sep()?).item(&quit)
+        .build()?;
+    TrayIconBuilder::with_id("main")
+        .icon_templated(tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?)
+        .tooltip("ProxyDude")
+        .menu(&menu)
+        .build(app)?;
+    // Keep the checkmarks true to the real state, whoever changed it.
+    let handle = app.handle().clone();
+    std::thread::spawn(move || loop {
+        if let Some(core) = handle.try_state::<Arc<Engine>>() {
+            let _ = record.set_checked(core.recording());
+            let _ = sys.set_checked(core.system_proxy_state() == "on");
+            let (ip, port) = listen_address(&core);
+            let _ = listen.set_text(format!("Listening on {ip}:{port}"));
+            let rules = core.rules();
+            for (id, item) in &items {
+                let _ = item.set_checked(rules.active(id));
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    });
+    Ok(())
+}
+
+/// Handles a tray menu choice; `true` when it was one.
+fn tray_action(app: &AppHandle, id: &str) -> bool {
+    let Some(core) = app.try_state::<Arc<Engine>>() else { return id.starts_with("t_") };
+    match id {
+        "t_show" => {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.show();
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }
+        "t_record" => core.set_recording(!core.recording()),
+        "t_sys" => {
+            let on = core.system_proxy_state() != "on";
+            let engine = core.inner().clone();
+            std::thread::spawn(move || {
+                let _ = engine.set_system_proxy(on);
+            });
+        }
+        "t_copy_ip" => copy_text(&listen_address(&core).0),
+        "t_copy_addr" => {
+            let (ip, port) = listen_address(&core);
+            copy_text(&format!("{ip}:{port}"));
+        }
+        "t_quit" => app.exit(0),
+        _ => {
+            let Some(tool) = id.strip_prefix("t_tool_") else { return false };
+            let mut rules = (*core.rules()).clone();
+            if rules.active(tool) {
+                rules.off.push(tool.to_string());
+            } else {
+                rules.off.retain(|f| f != tool);
+            }
+            let _ = core.set_rules(rules);
+        }
+    }
+    true
+}
+
 /// Opens files handed over by the OS: a drop on the window or a double-click in Finder.
 fn open_paths(app: &AppHandle, paths: Vec<std::path::PathBuf>) {
     let Some(core) = app.try_state::<Arc<Engine>>() else { return };
@@ -299,6 +406,9 @@ fn build_menu(app: &tauri::App) -> tauri::Result<()> {
     app.on_menu_event(|app, event| {
         let app = app.clone();
         let id = event.id().as_ref().to_string();
+        if tray_action(&app, &id) {
+            return;
+        }
         if matches!(id.as_str(), "rules" | "connect" | "settings" | "filters") {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.eval(format!("window.__menu('{id}')"));
@@ -360,6 +470,7 @@ fn main() {
         ])
         .setup(|app| {
             build_menu(app)?;
+            build_tray(app)?;
             let dir = app.path().app_data_dir()?;
             let port = std::env::var("PROXYDUDE_PORT")
                 .ok()
