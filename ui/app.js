@@ -2191,7 +2191,15 @@ async function showStatus() {
   return { lan, lanRemembered };
 }
 
-$('clear').onclick = run(clear);
+function confirmClear() {
+  sheet('Clean all requests?',
+    el('p', { className: 'help', textContent: 'This removes every captured request from the list. Saved sessions and favorites are not affected. This cannot be undone.' }),
+    el('div', { className: 'row' },
+      button('Clean', async () => { $('sheet').close(); await clear(); }, { className: 'danger' }),
+      button('Cancel', () => $('sheet').close())));
+}
+
+$('clear').onclick = run(confirmClear);
 $('compose').onclick = run(() => composer());
 $('address').onclick = run((e) => {
   if (menu) return closeMenu();
@@ -2217,7 +2225,7 @@ $('settings').onclick = run(() => settings());
 function commandPalette() {
   const actions = [
     ['Open Rules', () => rulesView()], ['Connect a device…', () => wizard()], ['Settings…', () => settings()],
-    ['Compose request', () => composer()], ['Show filters', () => toggleBar()], ['Clear all requests', () => clear()],
+    ['Compose request', () => composer()], ['Show filters', () => toggleBar()], ['Clear all requests', () => confirmClear()],
     ...CATEGORIES.map((c) => [`Rules: ${c.title}`, () => rulesView(c.id)]),
     ...savedSessions.map(({ name }) => [`Open saved: ${name}`, async () => { await invoke('saved_open', { name }); await refresh(); }]),
   ];
@@ -2287,7 +2295,7 @@ document.onkeydown = run(async (e) => {
     return paint();
   }
   if (e.metaKey && e.shiftKey && key === 'p') { e.preventDefault(); return commandPalette(); }
-  const command = { k: clear, n: () => composer(), f: () => $('search').focus() }[e.key];
+  const command = { k: confirmClear, n: () => composer(), f: () => $('search').focus() }[e.key];
   if (e.metaKey && command) {
     e.preventDefault();
     return command();
