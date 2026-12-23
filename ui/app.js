@@ -273,6 +273,51 @@ const saveSide = () => {
   localStorage.setItem('sideOpen', JSON.stringify(opened));
 };
 let sideQuery = '';
+let sideOrder = stored('sideOrder', []);
+if (!Array.isArray(sideOrder)) sideOrder = [];
+const setSideOrder = (order) => {
+  sideOrder = order;
+  localStorage.setItem('sideOrder', JSON.stringify(order));
+  renderSidebar();
+};
+// Pointer-based (HTML5 drag and drop is taken over by the window's file drop).
+function startSectionDrag(down, head, id, ids) {
+  if (down.button !== 0) return;
+  const host = $('sidebar');
+  let moving = false;
+  let at = ids.indexOf(id);
+  const line = el('div', { className: 'drop-line' });
+  const blocks = () => [...host.querySelectorAll(':scope > .block')];
+  const move = (e) => {
+    if (!moving && Math.abs(e.clientY - down.clientY) < 6) return;
+    if (!moving) {
+      moving = true;
+      host.classList.add('reordering');
+      head.parentElement.classList.add('dragging');
+      host.append(line);
+    }
+    const list = blocks();
+    at = list.findIndex((b) => e.clientY < b.getBoundingClientRect().top + b.getBoundingClientRect().height / 2);
+    if (at < 0) at = list.length;
+    const ref = list[at];
+    const top = (ref ? ref.getBoundingClientRect().top : list.at(-1).getBoundingClientRect().bottom) - host.getBoundingClientRect().top + host.scrollTop;
+    line.style.top = `${top}px`;
+  };
+  const up = () => {
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', up);
+    host.classList.remove('reordering');
+    head.parentElement?.classList.remove('dragging');
+    line.remove();
+    if (!moving) return;
+    head.addEventListener('click', (e) => e.stopImmediatePropagation(), { capture: true, once: true });
+    const next = ids.filter((x) => x !== id);
+    next.splice(at > ids.indexOf(id) ? at - 1 : at, 0, id);
+    setSideOrder(next);
+  };
+  document.addEventListener('pointermove', move);
+  document.addEventListener('pointerup', up);
+}
 let savedSessions = [];
 async function loadSaved() {
   savedSessions = await invoke('saved_list').catch(() => []);
@@ -306,10 +351,10 @@ function renderSidebar() {
     entry.hosts.set(host, (entry.hosts.get(host) ?? 0) + 1);
     map.set(key, entry);
   };
-  const opened = new Map();
+  const openedFiles = new Map();
   for (const f of flows) {
     if (f.origin) {
-      opened.set(f.origin, (opened.get(f.origin) ?? 0) + 1);
+      openedFiles.set(f.origin, (openedFiles.get(f.origin) ?? 0) + 1);
       continue;
     }
     const host = parseUrl(f.url).hostname;
@@ -429,9 +474,9 @@ function renderSidebar() {
         return node;
       }) : [hint('Right-click traffic and choose Save to Favorites.')])];
   })();
-  if (source.startsWith('file:') && !opened.has(source.slice(5))) source = 'all';
-  const fileItems = !opened.size ? [] : (() => {
-    const names = [...opened].filter(([name]) => !q || has(name)).sort(([a], [b]) => a.localeCompare(b));
+  if (source.startsWith('file:') && !openedFiles.has(source.slice(5))) source = 'all';
+  const fileItems = !openedFiles.size ? [] : (() => {
+    const names = [...openedFiles].filter(([name]) => !q || has(name)).sort(([a], [b]) => a.localeCompare(b));
     if (!names.length) return [];
     const shut = !q && collapsed.Opened;
     const head = button('', () => { collapsed.Opened = !shut; saveSide(); renderSidebar(); }, { className: `section${shut ? '' : ' open'}`, ariaExpanded: String(!shut) });
@@ -452,8 +497,27 @@ function renderSidebar() {
       return node;
     }))];
   })();
-  $('sidebar').replaceChildren(item('all', 'All traffic', flows.filter((f) => !f.origin).length), ...favItems,
-    ...section('Remote devices', 'device'), ...section('Apps', 'app'), ...section('Domains', 'host'), ...fileItems);
+  const blocks = {
+    favorites: favItems, devices: section('Remote devices', 'device'), apps: section('Apps', 'app'),
+    domains: section('Domains', 'host'), files: fileItems,
+  };
+  const order = [...sideOrder.filter((id) => id in blocks), ...Object.keys(blocks).filter((id) => !sideOrder.includes(id))];
+  const placed = order.filter((id) => blocks[id].length);
+  const wrapped = placed.map((id) => {
+    const node = el('div', { className: 'block' }, ...blocks[id]);
+    node.dataset.id = id;
+    const head = blocks[id][0];
+    head.title = 'Drag to reorder, or right-click to move';
+    head.onpointerdown = (e) => startSectionDrag(e, head, id, placed);
+    head.oncontextmenu = (e) => {
+      e.preventDefault();
+      const at = placed.indexOf(id);
+      const move = (to) => { const next = placed.filter((x) => x !== id); next.splice(to, 0, id); setSideOrder(next); };
+      openMenu(e.clientX, e.clientY, {}, [['Move up', () => move(at - 1), { disabled: at === 0 }], ['Move down', () => move(at + 1), { disabled: at === placed.length - 1 }]]);
+    };
+    return node;
+  });
+  $('sidebar').replaceChildren(item('all', 'All traffic', flows.filter((f) => !f.origin).length), ...wrapped);
 }
 
 $('sidefilter').oninput = () => {
