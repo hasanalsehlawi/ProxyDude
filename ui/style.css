@@ -503,3 +503,16 @@ header { height: 40px; }
 .pill { padding: 4px 22px; min-width: 280px; }
 .tool.labeled { flex-direction: row; gap: 6px; min-width: 0; padding: 4px 10px; font-size: 12px; font-weight: 500; color: var(--text); }
 .tool.labeled svg { width: 16px; height: 16px; }
+
+/* Compose / Clean: pill-matched action buttons */
+.tool.labeled { height: 28px; padding: 0 14px 0 11px; gap: 7px; border: 1px solid var(--line); border-radius: 999px; background: color-mix(in srgb, var(--bg) 60%, transparent); color: var(--text); font-size: 12px; font-weight: 600; letter-spacing: .1px; transition: border-color .12s, background .12s, color .12s, transform .06s; }
+.tool.labeled svg { width: 15px; height: 15px; stroke-width: 2; color: var(--dim); transition: color .12s; }
+.tool.labeled:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.tool.labeled:hover svg { color: var(--accent); }
+.tool.labeled:active { transform: scale(.97); }
+#compose.labeled { background: var(--accent); border-color: var(--accent); color: #fff; }
+#compose.labeled svg, #compose.labeled:hover svg { color: #fff; }
+#compose.labeled:hover { background: var(--accent); filter: brightness(1.1); }
+#clear.labeled:hover { border-color: #ff453a; background: color-mix(in srgb, #ff453a 12%, transparent); color: #ff453a; }
+#clear.labeled:hover svg { color: #ff453a; }
+.tools { gap: 8px; }
