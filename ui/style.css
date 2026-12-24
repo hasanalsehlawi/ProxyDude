@@ -197,7 +197,16 @@ tbody tr[data-color]:not(.selected):not(.picked) { background: color-mix(in srgb
 tr[data-color=red] { --hl: #ff453a; } tr[data-color=orange] { --hl: #ff9f0a; } tr[data-color=yellow] { --hl: #ffd60a; }
 tr[data-color=green] { --hl: #32d74b; } tr[data-color=blue] { --hl: #0a84ff; } tr[data-color=purple] { --hl: #bf5af2; }
 tbody tr[data-color].selected { box-shadow: inset 3px 0 var(--hl); }
-#notice { flex: 1; text-align: center; color: var(--accent); }
+#notice { flex: 1; }
+#notice:empty { display: none; }
+#notice:not(:empty) {
+  position: fixed; top: 52px; left: 50%; transform: translateX(-50%); z-index: 100;
+  max-width: min(560px, 80vw); padding: 9px 18px; border-radius: 999px; font-weight: 600; text-align: center;
+  color: #fff; background: var(--accent); box-shadow: 0 6px 24px rgba(0, 0, 0, .35); pointer-events: none;
+  animation: toast-in .18s ease-out;
+}
+#notice.bad:not(:empty) { background: var(--red, #e5484d); }
+@keyframes toast-in { from { opacity: 0; transform: translate(-50%, -8px); } }
 
 /* Rules */
 dialog.wide { width: min(880px, 94vw); height: min(640px, 88vh); }

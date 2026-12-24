@@ -25,8 +25,9 @@ function el(tag, props = {}, ...children) {
 let noticeTimer;
 function notify(text) {
   $('notice').textContent = text;
+  $('notice').classList.toggle('bad', /^Failed/.test(text));
   clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => ($('notice').textContent = ''), 4000);
+  noticeTimer = setTimeout(() => ($('notice').textContent = ''), /^Failed/.test(text) ? 7000 : 4000);
 }
 
 // Lucide icons (ISC licence), static markup only.
