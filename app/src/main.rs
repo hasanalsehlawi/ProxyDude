@@ -419,13 +419,26 @@ fn open_paths(app: &AppHandle, paths: Vec<std::path::PathBuf>) {
     });
 }
 
+fn about_meta(app: &tauri::App) -> tauri::menu::AboutMetadata<'_> {
+    tauri::menu::AboutMetadataBuilder::new()
+        .name(Some("ProxyDude"))
+        .version(Some(app.package_info().version.to_string()))
+        .authors(Some(vec!["Hasan Alsehlawi".to_string()]))
+        .comments(Some("Open-source HTTP(S) debugging proxy for macOS."))
+        .copyright(Some("© 2026 Hasan Alsehlawi · MIT licence"))
+        .license(Some("MIT"))
+        .website(Some(REPO_URL))
+        .website_label(Some("github.com/hasanalsehlawi/ProxyDude"))
+        .build()
+}
+
 fn build_menu(app: &tauri::App) -> tauri::Result<()> {
     use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
     let open = MenuItemBuilder::with_id("open", "Open Logs…").accelerator("CmdOrCtrl+O").build(app)?;
     let save = MenuItemBuilder::with_id("save", "Save Session…").accelerator("CmdOrCtrl+S").build(app)?;
     let settings = MenuItemBuilder::with_id("settings", "Settings…").accelerator("CmdOrCtrl+,").build(app)?;
     let updates = MenuItemBuilder::with_id("update", "Check for Updates…").build(app)?;
-    let about = SubmenuBuilder::new(app, "ProxyDude").about(None).item(&updates).separator().item(&settings).separator().hide().hide_others().show_all().separator().quit().build()?;
+    let about = SubmenuBuilder::new(app, "ProxyDude").about(Some(about_meta(app))).item(&updates).separator().item(&settings).separator().hide().hide_others().show_all().separator().quit().build()?;
     let rules = MenuItemBuilder::with_id("rules", "Rules…").accelerator("CmdOrCtrl+R").build(app)?;
     let connect = MenuItemBuilder::with_id("connect", "Connect a Device…").accelerator("CmdOrCtrl+D").build(app)?;
     let tools = SubmenuBuilder::new(app, "Tools").item(&connect).item(&rules).build()?;
