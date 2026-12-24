@@ -265,6 +265,37 @@ async fn adb_setup(core: Core<'_>, serial: String, on: bool) -> Result<(), Strin
         .map_err(|e| e.to_string())?
 }
 
+const REPO_URL: &str = "https://github.com/hasanalsehlawi/ProxyDude";
+
+#[tauri::command]
+fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+/// Opens the project page; the URL is fixed so the web view cannot choose what to open.
+#[tauri::command]
+fn open_repo() -> Result<(), String> {
+    std::process::Command::new("open").arg(REPO_URL).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Returns the newer version number, or null when this build is current.
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    Ok(update.map(|u| u.version))
+}
+
+/// Downloads the signed update, verifies it against the embedded public key, installs it and relaunches.
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    let Some(update) = update else { return Err("Already up to date".into()) };
+    update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+    app.restart()
+}
+
 #[tauri::command]
 async fn trust_ca(core: Core<'_>) -> Result<(), String> {
     core.trust_ca()
@@ -393,7 +424,8 @@ fn build_menu(app: &tauri::App) -> tauri::Result<()> {
     let open = MenuItemBuilder::with_id("open", "Open Logs…").accelerator("CmdOrCtrl+O").build(app)?;
     let save = MenuItemBuilder::with_id("save", "Save Session…").accelerator("CmdOrCtrl+S").build(app)?;
     let settings = MenuItemBuilder::with_id("settings", "Settings…").accelerator("CmdOrCtrl+,").build(app)?;
-    let about = SubmenuBuilder::new(app, "ProxyDude").about(None).separator().item(&settings).separator().hide().hide_others().show_all().separator().quit().build()?;
+    let updates = MenuItemBuilder::with_id("update", "Check for Updates…").build(app)?;
+    let about = SubmenuBuilder::new(app, "ProxyDude").about(None).item(&updates).separator().item(&settings).separator().hide().hide_others().show_all().separator().quit().build()?;
     let rules = MenuItemBuilder::with_id("rules", "Rules…").accelerator("CmdOrCtrl+R").build(app)?;
     let connect = MenuItemBuilder::with_id("connect", "Connect a Device…").accelerator("CmdOrCtrl+D").build(app)?;
     let tools = SubmenuBuilder::new(app, "Tools").item(&connect).item(&rules).build()?;
@@ -409,7 +441,7 @@ fn build_menu(app: &tauri::App) -> tauri::Result<()> {
         if tray_action(&app, &id) {
             return;
         }
-        if matches!(id.as_str(), "rules" | "connect" | "settings" | "filters") {
+        if matches!(id.as_str(), "rules" | "connect" | "settings" | "filters" | "update") {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.eval(format!("window.__menu('{id}')"));
             }
@@ -433,6 +465,7 @@ fn build_menu(app: &tauri::App) -> tauri::Result<()> {
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             list,
             detail,
@@ -459,6 +492,10 @@ fn main() {
             setup_qr,
             set_system_proxy,
             trust_ca,
+            app_version,
+            open_repo,
+            check_update,
+            install_update,
             adb_devices,
             adb_setup,
             repeat,

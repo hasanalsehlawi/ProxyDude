@@ -34,6 +34,7 @@ const ICONS = {
 "star": "<path d=\"M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z\"/>",
 "pin": "<path d=\"M12 17v5\"/> <path d=\"M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z\"/>",
 "crosshair": "<circle cx=\"12\" cy=\"12\" r=\"10\"/> <line x1=\"22\" x2=\"18\" y1=\"12\" y2=\"12\"/> <line x1=\"6\" x2=\"2\" y1=\"12\" y2=\"12\"/> <line x1=\"12\" x2=\"12\" y1=\"6\" y2=\"2\"/> <line x1=\"12\" x2=\"12\" y1=\"22\" y2=\"18\"/>",
+"github": "<path d=\"M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4\"/> <path d=\"M9 18c-4.51 2-5-2-7-2\"/>",
 "external-link": "<path d=\"M15 3h6v6\"/> <path d=\"M10 14 21 3\"/> <path d=\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\"/>",
 "message-square-text": "<path d=\"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z\"/> <path d=\"M13 8H7\"/> <path d=\"M17 12H7\"/>",
 "copy": "<rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/> <path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/>",
@@ -2194,6 +2195,24 @@ async function showStatus() {
   return { lan, lanRemembered };
 }
 
+let checking = false;
+async function checkUpdates() {
+  if (checking) return;
+  checking = true;
+  try {
+    const next = await invoke('check_update');
+    if (!next) return notify(`ProxyDude is up to date (v${await invoke('app_version')})`);
+    if ($('sheet').open) $('sheet').close();
+    sheet(`Version ${next} is available`,
+      el('p', { className: 'help', textContent: 'The update is downloaded from the project releases and verified before it is installed. ProxyDude will restart.' }),
+      el('div', { className: 'row' },
+        button('Install and restart', async () => { notify('Downloading update…'); await invoke('install_update'); }, { className: 'primary' }),
+        button('Later', () => $('sheet').close())));
+  } finally {
+    checking = false;
+  }
+}
+
 function confirmClear() {
   sheet('Clean all requests?',
     el('p', { className: 'help', textContent: 'This removes every captured request from the list. Saved sessions and favorites are not affected. This cannot be undone.' }),
@@ -2260,7 +2279,7 @@ function commandPalette() {
 window.__menu = run((id) => {
   if (id === 'filters') return toggleBar();
   if ($('sheet').open) $('sheet').close();
-  return { rules: () => rulesView(), connect: () => wizard(), settings: () => settings() }[id]?.();
+  return { rules: () => rulesView(), connect: () => wizard(), settings: () => settings(), update: () => checkUpdates() }[id]?.();
 });
 $('search').oninput = run(refresh);
 
@@ -2465,6 +2484,9 @@ $('sheet').addEventListener('close', () => clearInterval(wizardTimer));
 async function settings() {
   const { port, systemProxy, lan } = await invoke('status');
   const keepHistory = await invoke('get_keep_history');
+  const version = await invoke('app_version');
+  const githubButton = button('', () => invoke('open_repo'), { className: 'tool icon', title: 'ProxyDude on GitHub', ariaLabel: 'ProxyDude on GitHub' });
+  githubButton.append(icon('github'));
   const row = (title, text, control) =>
     el('div', { className: 'setting' }, el('div', {}, el('b', { textContent: title }), el('p', { textContent: text })), control);
   const switchFor = (checked, onchange) => {
@@ -2503,6 +2525,8 @@ async function settings() {
     row('Trust in iOS Simulator', 'Install it in the booted simulator.', button('Install', async () => { await invoke('trust_simulator'); notify('Certificate installed in the Simulator'); })),
     row('Other devices', 'Step-by-step setup for iPhone, Android, Simulator and Mac.', button('Connect a device…', () => wizard())),
     el('h3', { textContent: 'About' }),
+    row('Created by Hasan Alsehlawi', 'Open source under the MIT licence.', githubButton),
+    row(`Version ${version}`, 'Updates come from the GitHub releases page and are signature-checked.', button('Check for updates', () => checkUpdates())),
     row('Proxy address', lan ? `Listening on ${lan}:${port}, and on 127.0.0.1:${port} on this Mac.` : `Listening on 127.0.0.1:${port}, on this Mac only.`, null)));
 }
 
