@@ -20,7 +20,7 @@ hdiutil create -quiet -volname ProxyDude -srcfolder "$APP" -ov -format UDZO dist
 KEY="${PROXYDUDE_UPDATER_KEY:-$HOME/.proxydude-signing/updater.key}"
 if [ -f "$KEY" ]; then
   VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' app/Cargo.toml | head -1)
-  tar -czf dist/ProxyDude.app.tar.gz -C "$(dirname "$APP")" ProxyDude.app
+  COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf dist/ProxyDude.app.tar.gz -C "$(dirname "$APP")" ProxyDude.app
   (cd app && TAURI_SIGNING_PRIVATE_KEY_PATH="$KEY" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" cargo tauri signer sign "../dist/ProxyDude.app.tar.gz")
   URL="https://github.com/hasanalsehlawi/ProxyDude/releases/download/v$VERSION/ProxyDude.app.tar.gz"
   SIG=$(cat dist/ProxyDude.app.tar.gz.sig)
