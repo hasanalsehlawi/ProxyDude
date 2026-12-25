@@ -2,7 +2,19 @@
 
 # ProxyDude
 
-Open-source macOS HTTP/HTTPS debugging proxy. Rust core (hudsucker, hyper, rustls) in a Tauri app. Licensed under [MIT](LICENSE).
+**See, edit and replay every HTTP(S) request your Mac and devices make — a free, open-source Proxyman alternative.**
+
+![ProxyDude demo](docs/demo.gif)
+
+Rust core (hudsucker, hyper, rustls) in a Tauri app. Licensed under [MIT](LICENSE).
+
+## Install
+
+```bash
+brew install --cask hasanalsehlawi/proxydude/proxydude
+```
+
+Or download the DMG from [Releases](https://github.com/hasanalsehlawi/ProxyDude/releases/latest). The app is ad-hoc signed, not notarized: right-click, Open on first launch.
 
 ## Screenshots
 
