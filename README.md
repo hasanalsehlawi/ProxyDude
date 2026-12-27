@@ -98,12 +98,14 @@ Scripts have no file or network access, and are stopped after 2 seconds. `body` 
 
 ## Limits
 
+- Scripts and breakpoints leave event streams and bodies over 10 MB unchanged.
+- While recording is paused, or for requests outside the allow list, rules still apply but breakpoints do not.
 - Real phones and tablets need the Wi-Fi access switch (off by default) and the in-app Connect a Device guide, which covers the iPhone profile and certificate trust.
 - Protobuf is decoded without `.proto` files, so fields show as numbers.
 - WebSocket connections and `ws://` upstreams ignore the upstream proxy and DNS overrides.
 - SOCKS clients are inspected only for HTTPS hosts in the SSL proxying list and for plain `GET` traffic on them.
 
-Bodies are kept up to 2 MB, and traffic is held in memory until saved. Saved sessions and HAR files contain headers and bodies, including any credentials in them.
+Bodies are kept up to 16 MB, and traffic is held in memory until saved. Saved sessions and HAR files contain headers and bodies, including any credentials in them.
 
 ## Development
 

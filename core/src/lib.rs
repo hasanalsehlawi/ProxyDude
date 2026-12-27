@@ -102,10 +102,40 @@ pub struct Engine {
     /// Reverse proxy and SOCKS listeners by (port, is SOCKS).
     listeners: Mutex<HashMap<(u16, bool), JoinHandle<()>>>,
     runtime: Handle,
-    https: HttpsConnector,
     tls: ClientConfig,
     /// Stops the LAN listener when sent or dropped.
     lan: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    /// Problems found at startup that did not stop it.
+    pub warnings: Vec<String>,
+    /// Held while running, so a second copy leaves this one's system proxy alone.
+    _lock: fs::File,
+}
+
+/// Imported files may hold more requests than are kept from live traffic.
+const MAX_IMPORT: usize = 10_000;
+
+fn connector(shared: &Arc<Shared>, tls: &ClientConfig, remote: bool) -> HttpsConnector {
+    hyper_rustls::HttpsConnectorBuilder::new()
+        .with_tls_config(tls.clone())
+        .https_or_http()
+        .enable_http1()
+        .enable_http2()
+        .wrap_connector(net::Dialer { shared: shared.clone(), remote })
+}
+
+/// Replaces a file in one step, readable by the owner only.
+fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    let mut file = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    io::Write::write_all(&mut file, bytes)?;
+    file.sync_all()?;
+    fs::rename(tmp, path)
+}
+
+/// Reverse proxy and SOCKS ports the rules ask for, as (port, is SOCKS).
+fn ports(rules: &Rules) -> Vec<(u16, bool)> {
+    let socks = (rules.socks_port != 0).then_some((rules.socks_port, true));
+    rules.reverse.iter().map(|r| (r.port, false)).chain(socks).collect()
 }
 
 /// Runs a proxy on `listener` until `stop` fires.
@@ -174,6 +204,20 @@ impl Engine {
     ) -> io::Result<Self> {
         fs::create_dir_all(dir)?;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        let lock = fs::File::create(dir.join("lock"))?;
+        // After an update restart, the old process may still be exiting.
+        let mut tries = 0;
+        while lock.try_lock().is_err() {
+            if tries == 20 {
+                return Err(io::Error::other("ProxyDude is already running"));
+            }
+            tries += 1;
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        // Undo a system proxy left behind by a crash, before anything below can fail.
+        if let Err(e) = sysproxy::disable(&dir.join("sysproxy.json")) {
+            eprintln!("could not restore the system proxy: {e}");
+        }
         ca::load(dir)?; // creates the CA on first run
 
         let mut roots = RootCertStore::empty();
@@ -186,9 +230,10 @@ impl Engine {
             .with_root_certificates(roots)
             .with_no_client_auth();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+        let (rules, warning) = Rules::load(&dir.join("rules.json"));
         let shared = Arc::new(Shared {
             store: Store::default(),
-            rules: RwLock::new(Arc::new(Rules::load(&dir.join("rules.json"))?)),
+            rules: RwLock::new(Arc::new(rules)),
             sockets: Mutex::default(),
             apps: Mutex::default(),
             recording: std::sync::atomic::AtomicBool::new(true),
@@ -197,32 +242,25 @@ impl Engine {
             lan_ip: RwLock::default(),
             peers: Mutex::default(),
         });
-        let https = hyper_rustls::HttpsConnectorBuilder::new()
-            .with_tls_config(tls.clone())
-            .https_or_http()
-            .enable_http1()
-            .enable_http2()
-            .wrap_connector(net::Dialer(shared.clone()));
+        let https = connector(&shared, &tls, false);
 
         serve_proxy(&shared, &https, &tls, listener, std::future::pending())?;
-        // Undo a system proxy left behind by a crash.
-        if let Err(e) = sysproxy::disable(&dir.join("sysproxy.json")) {
-            eprintln!("could not restore the system proxy: {e}");
-        }
         let client = Client::builder(TokioExecutor::new()).build(https.clone());
-        let engine = Self {
+        let mut engine = Self {
             shared,
             client,
             dir: dir.into(),
             listeners: Mutex::default(),
             runtime: Handle::current(),
-            https,
             tls,
             lan: Mutex::default(),
+            warnings: warning.into_iter().collect(),
+            _lock: lock,
         };
         // A port taken by something else must not stop the proxy from starting.
-        if let Err(e) = engine.listen(&engine.rules()) {
-            eprintln!("{e}");
+        match engine.listen(&engine.rules()) {
+            Ok(failed) => engine.warnings.extend(failed),
+            Err(e) => engine.warnings.push(e),
         }
         Ok(engine)
     }
@@ -264,7 +302,8 @@ impl Engine {
             .and_then(TcpListener::from_std)
             .map_err(|e| format!("{ip}:{}: {e}", self.port()))?;
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-        serve_proxy(&self.shared, &self.https, &self.tls, listener, async {
+        let https = connector(&self.shared, &self.tls, true);
+        serve_proxy(&self.shared, &https, &self.tls, listener, async {
             let _ = stopped.await;
         })
         .map_err(|e| e.to_string())?;
@@ -428,11 +467,12 @@ impl Engine {
     }
 
     /// Opens and closes the reverse proxy and SOCKS ports to match the rules.
-    fn listen(&self, rules: &Rules) -> Result<(), String> {
-        let mut wanted: Vec<(u16, bool)> = rules.reverse.iter().map(|r| (r.port, false)).collect();
-        if rules.socks_port != 0 {
-            wanted.push((rules.socks_port, true));
-        }
+    /// A port that was already asked for and cannot be opened is reported, not an error,
+    /// so it does not take the other ports or later rule changes with it.
+    fn listen(&self, rules: &Rules) -> Result<Vec<String>, String> {
+        let wanted = ports(rules);
+        let known = ports(&self.rules());
+        let mut failed = Vec::new();
         let mut listeners = self.listeners.lock().unwrap_or_else(|e| e.into_inner());
         let _guard = self.runtime.enter();
         let mut opened = Vec::new();
@@ -442,10 +482,11 @@ impl Engine {
                 listener.set_nonblocking(true)?;
                 TcpListener::from_std(listener)
             };
-            opened.push((
-                (port, socks),
-                bind().map_err(|e| format!("port {port}: {e}"))?,
-            ));
+            match bind() {
+                Ok(listener) => opened.push(((port, socks), listener)),
+                Err(e) if known.contains(&(port, socks)) => failed.push(format!("port {port}: {e}")),
+                Err(e) => return Err(format!("port {port}: {e}")),
+            }
         }
         listeners.retain(|key, task| {
             let keep = wanted.contains(key);
@@ -467,14 +508,14 @@ impl Engine {
             };
             listeners.insert((port, socks), task);
         }
-        Ok(())
+        Ok(failed)
     }
 
     pub fn set_rules(&self, rules: Rules) -> Result<(), String> {
         self.validate(&rules)?;
         self.listen(&rules)?;
         let bytes = serde_json::to_vec_pretty(&rules).map_err(|e| e.to_string())?;
-        fs::write(self.dir.join("rules.json"), bytes).map_err(|e| e.to_string())?;
+        write_private(&self.dir.join("rules.json"), &bytes).map_err(|e| e.to_string())?;
         *self.shared.rules.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(rules);
         Ok(())
     }
@@ -489,7 +530,7 @@ impl Engine {
         let mut builder = Request::builder().method(method).uri(uri);
         for (name, value) in headers {
             let framing = [CONTENT_LENGTH.as_str(), TRANSFER_ENCODING.as_str(), "host"];
-            if !framing.iter().any(|f| name.eq_ignore_ascii_case(f)) {
+            if !name.starts_with(':') && !framing.iter().any(|f| name.eq_ignore_ascii_case(f)) {
                 builder = builder.header(name, value);
             }
         }
@@ -533,13 +574,20 @@ impl Engine {
     /// Sends a recorded request again, byte for byte.
     /// Returns the id of the new request (0 when it is not recorded).
     pub async fn repeat(&self, id: u64) -> Result<u64, String> {
+        self.request_bytes(id)?;
+        let f = self.shared.store.get(id).ok_or("not found")?;
+        let new = self.compose(&f.method, &f.url, f.req_headers, f.req_body).await?;
+        self.inherit(new, id);
+        Ok(new)
+    }
+
+    /// The request body exactly as it was sent, still content-encoded.
+    pub fn request_bytes(&self, id: u64) -> Result<Vec<u8>, String> {
         let f = self.shared.store.get(id).ok_or("not found")?;
         if f.req_body.len() >= flow::BODY_LIMIT {
             return Err("the request body was too large to keep, so it cannot be repeated".into());
         }
-        let new = self.compose(&f.method, &f.url, f.req_headers, f.req_body).await?;
-        self.inherit(new, id);
-        Ok(new)
+        Ok(f.req_body)
     }
 
     /// A request sent from an existing one stays under the same device and is marked "Repeated".
@@ -589,10 +637,7 @@ impl Engine {
         }
         let flows = self.shared.store.filter("", Flow::clone);
         let bytes = serde_json::to_vec(&json!({ "proxydude": 1, "flows": flows })).map_err(|e| e.to_string())?;
-        let (tmp, path) = (self.dir.join("history.tmp"), self.dir.join("history.proxydude"));
-        let mut file = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).map_err(|e| e.to_string())?;
-        std::io::Write::write_all(&mut file, &bytes).map_err(|e| e.to_string())?;
-        fs::rename(tmp, path).map_err(|e| e.to_string())
+        write_private(&self.dir.join("history.proxydude"), &bytes).map_err(|e| e.to_string())
     }
 
     /// Reloads the traffic kept by the last run.
@@ -665,6 +710,9 @@ impl Engine {
         };
         if flows.is_empty() {
             return Err("No requests were found in this file.".into());
+        }
+        if flows.len() > MAX_IMPORT {
+            return Err(format!("This file has {} requests; up to {MAX_IMPORT} can be opened.", flows.len()));
         }
         let origin = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         for mut flow in flows {

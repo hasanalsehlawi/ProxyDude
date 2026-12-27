@@ -72,14 +72,29 @@ pub fn disable(backup: &Path) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
     };
+    let listed = networksetup(&["-listallnetworkservices"])?;
+    let exists: Vec<&str> = listed.lines().skip(1).map(|s| s.trim_start_matches('*')).collect();
+    // One failure must not leave the other services pointing at the proxy. Services that
+    // are gone are skipped; after a real failure the backup is kept for another try.
+    let mut failed = None;
     for s in serde_json::from_slice::<Vec<Saved>>(&bytes)? {
-        if !s.server.is_empty() {
-            networksetup(&[&format!("-set{}", s.kind), &s.service, &s.server, &s.port])?;
+        if !exists.contains(&s.service.as_str()) {
+            continue;
+        }
+        if !s.server.is_empty()
+            && let Err(e) = networksetup(&[&format!("-set{}", s.kind), &s.service, &s.server, &s.port])
+        {
+            failed = Some(e);
         }
         let state = if s.enabled { "on" } else { "off" };
-        networksetup(&[&format!("-set{}state", s.kind), &s.service, state])?;
+        if let Err(e) = networksetup(&[&format!("-set{}state", s.kind), &s.service, state]) {
+            failed = Some(e);
+        }
     }
-    fs::remove_file(backup)
+    match failed {
+        Some(e) => Err(e),
+        None => fs::remove_file(backup),
+    }
 }
 
 /// Whether every enabled network service still points at this proxy.

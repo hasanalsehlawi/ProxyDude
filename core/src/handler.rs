@@ -1,13 +1,13 @@
 use crate::{
     Shared,
-    flow::{Edit, Flow, Headers, Message, Paused, State, decode_body, now},
-    net::dial,
+    flow::{BODY_LIMIT, Edit, Flow, Headers, Message, Paused, State, decode_body, now},
+    net::{self, dial},
     process,
     rules::{Rules, any, matches},
     script,
     tee::tee,
 };
-use http_body_util::{BodyExt, Limited};
+use http_body_util::BodyExt;
 use hudsucker::{
     Body, HttpContext, HttpHandler, RequestOrResponse, WebSocketContext, WebSocketHandler,
     hyper::{
@@ -25,7 +25,7 @@ use hudsucker::{
 };
 use hyper_util::rt::TokioIo;
 use serde_json::json;
-use std::{net::{IpAddr, SocketAddr}, path::Path, sync::Arc, time::Duration};
+use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};
 
 const EDIT_LIMIT: usize = 10 * 1024 * 1024;
 
@@ -96,12 +96,61 @@ fn rebody(
     Body::from(bytes)
 }
 
-async fn read_all(body: Body) -> Result<Vec<u8>, String> {
-    let collected = Limited::new(body, EDIT_LIMIT).collect().await;
-    Ok(collected
-        .map_err(|e| format!("reading body for breakpoint: {e}"))?
-        .to_bytes()
-        .to_vec())
+/// A body held for editing, or the untouched stream when it cannot be held.
+enum Buffered {
+    Whole(Vec<u8>),
+    Stream(Body),
+}
+
+/// Holds a body for a script or breakpoint. Event streams and bodies over `EDIT_LIMIT`
+/// are passed on as they are.
+async fn buffer(body: Body, headers: &HeaderMap) -> Result<Buffered, String> {
+    let header = |name| headers.get(name).and_then(|v: &HeaderValue| v.to_str().ok());
+    if header(CONTENT_TYPE).is_some_and(|t| t.starts_with("text/event-stream"))
+        || header(CONTENT_LENGTH).and_then(|l| l.parse::<usize>().ok()).is_some_and(|l| l > EDIT_LIMIT)
+    {
+        return Ok(Buffered::Stream(body));
+    }
+    let mut rest = body.into_data_stream();
+    let mut held = Vec::new();
+    while let Some(chunk) = rest.next().await {
+        held.extend_from_slice(&chunk.map_err(|e| format!("reading body: {e}"))?);
+        if held.len() > EDIT_LIMIT {
+            let read = stream::iter([Ok(Bytes::from(held))]);
+            return Ok(Buffered::Stream(Body::from_stream(read.chain(rest))));
+        }
+    }
+    Ok(Buffered::Whole(held))
+}
+
+/// Reads a request that is answered locally, keeping what is recorded of it.
+async fn drain(body: Body) -> Result<Vec<u8>, String> {
+    let mut stream = body.into_data_stream();
+    let mut kept = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| format!("reading body: {e}"))?;
+        kept.extend_from_slice(&chunk[..chunk.len().min(BODY_LIMIT - kept.len())]);
+    }
+    Ok(kept)
+}
+
+fn percent_decode(path: &str) -> String {
+    let bytes = path.as_bytes();
+    let (mut out, mut i) = (Vec::with_capacity(bytes.len()), 0);
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        match (bytes[i], bytes.get(i + 1).and_then(|&b| hex(b)), bytes.get(i + 2).and_then(|&b| hex(b))) {
+            (b'%', Some(high), Some(low)) => {
+                out.push((high * 16 + low) as u8);
+                i += 3;
+            }
+            (byte, ..) => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// The file a request maps to inside a mapped folder; never outside it.
@@ -109,7 +158,7 @@ fn local_path(pattern: &str, dir: &str, url: &str) -> Option<std::path::PathBuf>
     let path_of = |u: &str| {
         let rest = u.split_once("://").map_or(u, |(_, r)| r);
         let path = rest.find('/').map_or("", |i| &rest[i..]);
-        path.split(['?', '#']).next().unwrap_or_default().to_string()
+        percent_decode(path.split(['?', '#']).next().unwrap_or_default())
     };
     let base = path_of(pattern);
     let base = base.split('*').next().unwrap_or_default().trim_end_matches('/');
@@ -337,21 +386,28 @@ impl Handler {
         }
         let url = uri.to_string();
         let blocked = rules.active("block") && any(&rules.block, &url);
-        if !blocked && (!self.shared.recording.load(std::sync::atomic::Ordering::Relaxed) || rules.active("allow") && !rules.allow.is_empty() && !any(&rules.allow, &url)) {
-            return req.into();
-        }
-        self.flow = self.shared.store.add(Flow {
-            time: now(),
-            method: req.method().to_string(),
-            url: uri.to_string(),
-            req_headers: to_pairs(req.headers()),
-            ..Flow::default()
-        });
+        // Pausing and the allow list only stop recording; the rules still apply.
+        let recorded = blocked
+            || self.shared.recording.load(std::sync::atomic::Ordering::Relaxed)
+                && (!rules.active("allow") || rules.allow.is_empty() || any(&rules.allow, &url));
+        self.flow = if recorded {
+            self.shared.store.add(Flow {
+                time: now(),
+                method: req.method().to_string(),
+                url: uri.to_string(),
+                req_headers: to_pairs(req.headers()),
+                ..Flow::default()
+            })
+        } else {
+            0
+        };
         if let Some(tx) = self.announce.take().and_then(|a| a.lock().ok()?.take()) {
             let _ = tx.send(self.flow);
         }
 
-        self.identify(client).await;
+        if recorded {
+            self.identify(client).await;
+        }
         if blocked {
             self.shared
                 .store
@@ -374,7 +430,7 @@ impl Handler {
             .get(UPGRADE)
             .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"))
         {
-            if let Some(client) = client {
+            if let Some(client) = client.filter(|_| recorded) {
                 let url = uri.to_string().replacen("http", "ws", 1);
                 self.shared
                     .sockets
@@ -400,13 +456,8 @@ impl Handler {
         let Some(_) = client.filter(|c| !c.ip().is_loopback()) else {
             return false;
         };
-        let own = *self.shared.lan_ip.read().unwrap_or_else(|e| e.into_inner());
-        let local = |ip: IpAddr| {
-            let ip = ip.to_canonical();
-            ip.is_loopback() || ip.is_unspecified() || Some(ip) == own
-        };
         match tokio::net::lookup_host((host, port)).await {
-            Ok(mut addrs) => addrs.any(|a| local(a.ip())),
+            Ok(mut addrs) => addrs.any(|a| net::is_local(a.ip())),
             Err(_) => false,
         }
     }
@@ -569,6 +620,12 @@ impl Handler {
             Ok(remote) => remote,
             Err(e) => return self.fail(e.to_string()).into(),
         };
+        // The name may resolve differently than it did for the check above.
+        if client.is_some_and(|c| !c.ip().is_loopback())
+            && let Err(e) = net::guard(&rules, host, port, &remote)
+        {
+            return self.fail(e.to_string()).into();
+        }
         self.shared.note_peer(host, port, &remote);
         tokio::spawn(async move {
             if let Ok(upgraded) = hyper::upgrade::on(&mut req).await {
@@ -589,42 +646,57 @@ impl Handler {
             .iter()
             .filter(|b| rules.active("breakpoints") && b.enabled && b.scope.hit(&b.pattern, req.method().as_str(), &url))
             .collect();
-        self.response_breakpoint = stops.iter().any(|b| b.response);
+        // An unrecorded request is not on screen, so it cannot be paused.
+        self.response_breakpoint = id != 0 && stops.iter().any(|b| b.response);
         let (mut parts, mut body) = req.into_parts();
 
         if rules.active("scripts") && rules.scripts.iter().any(|s| matches(&s.pattern, &url)) {
-            let original = read_all(body).await?;
-            let headers = to_pairs(&parts.headers);
-            let shown = decode_body(&original, &headers);
-            let message = json!([{ "method": parts.method.as_str(), "url": url,
-                "headers": script::header_object(&headers), "body": shown }]);
-            let edit = scripted(&rules, &url, "onRequest", message)
-                .await?
-                .unwrap_or_default();
-            body = edit_request(&mut parts, original, shown, edit)?;
-            store.update(id, |f| f.edits.push("Script".into()));
+            body = match buffer(body, &parts.headers).await? {
+                Buffered::Whole(original) => {
+                    let headers = to_pairs(&parts.headers);
+                    let shown = decode_body(&original, &headers);
+                    let message = json!([{ "method": parts.method.as_str(), "url": url,
+                        "headers": script::header_object(&headers), "body": shown }]);
+                    let edit = scripted(&rules, &url, "onRequest", message)
+                        .await?
+                        .unwrap_or_default();
+                    store.update(id, |f| f.edits.push("Script".into()));
+                    edit_request(&mut parts, original, shown, edit)?
+                }
+                Buffered::Stream(stream) => {
+                    store.update(id, |f| f.edits.push("Script skipped".into()));
+                    stream
+                }
+            };
         }
 
-        if stops.iter().any(|b| b.request) {
-            let original = read_all(body).await?;
-            let headers = to_pairs(&parts.headers);
-            let shown = decode_body(&original, &headers);
-            let paused = Paused {
-                phase: "request",
-                method: parts.method.to_string(),
-                url: parts.uri.to_string(),
-                status: None,
-                headers,
-                body: shown.clone(),
+        if id != 0 && stops.iter().any(|b| b.request) {
+            body = match buffer(body, &parts.headers).await? {
+                Buffered::Whole(original) => {
+                    let headers = to_pairs(&parts.headers);
+                    let shown = decode_body(&original, &headers);
+                    let paused = Paused {
+                        phase: "request",
+                        method: parts.method.to_string(),
+                        url: parts.uri.to_string(),
+                        status: None,
+                        headers,
+                        body: shown.clone(),
+                    };
+                    let edit = store.pause(id, paused).await;
+                    if edit.abort {
+                        return Err("aborted at breakpoint".into());
+                    }
+                    if changed(&edit) {
+                        store.update(id, |f| f.edits.push("Breakpoint".into()));
+                    }
+                    edit_request(&mut parts, original, shown, edit)?
+                }
+                Buffered::Stream(stream) => {
+                    store.update(id, |f| f.edits.push("Breakpoint skipped".into()));
+                    stream
+                }
             };
-            let edit = store.pause(id, paused).await;
-            if edit.abort {
-                return Err("aborted at breakpoint".into());
-            }
-            if changed(&edit) {
-                store.update(id, |f| f.edits.push("Breakpoint".into()));
-            }
-            body = edit_request(&mut parts, original, shown, edit)?;
         }
         store.update(id, |f| {
             f.method = parts.method.to_string();
@@ -636,7 +708,7 @@ impl Handler {
         let url = parts.uri.to_string();
         if let Some(mock) = rules.mocks.iter().find(|m| rules.active("mocks") && m.enabled && m.scope.hit(&m.pattern, parts.method.as_str(), &url)) {
             store.update(id, |f| f.edits.push("Mock".into()));
-            let sent = read_all(body).await?;
+            let sent = drain(body).await?;
             store.update(id, |f| f.set_req_body(sent));
             let mut headers = to_map(&mock.headers)?;
             for name in [CONTENT_LENGTH, TRANSFER_ENCODING, CONTENT_ENCODING] {
@@ -654,7 +726,7 @@ impl Handler {
         }
         if let Some(rule) = rules.map_local.iter().find(|r| rules.active("mapLocal") && r.enabled && r.scope.hit(&r.pattern, parts.method.as_str(), &url)) {
             store.update(id, |f| f.edits.push("Map Local".into()));
-            let sent = read_all(body).await?;
+            let sent = drain(body).await?;
             store.update(id, |f| f.set_req_body(sent));
             if rule.delay_ms > 0 {
                 tokio::time::sleep(Duration::from_millis(rule.delay_ms.min(60_000))).await;
@@ -663,11 +735,14 @@ impl Handler {
                 let (status, headers, text) = crate::rules::parse_message(&rule.message);
                 let length = text.len();
                 let mut response = reply(StatusCode::from_u16(status).unwrap_or(StatusCode::OK), "text/plain", text.into_bytes());
+                if headers.iter().any(|(n, _)| n.eq_ignore_ascii_case("content-type")) {
+                    response.headers_mut().remove(CONTENT_TYPE);
+                }
                 for (name, value) in headers {
                     if let (Ok(n), Ok(v)) = (HeaderName::from_bytes(name.as_bytes()), HeaderValue::from_str(&value))
                         && !["content-length", "transfer-encoding", "content-encoding"].contains(&n.as_str())
                     {
-                        response.headers_mut().insert(n, v);
+                        response.headers_mut().append(n, v);
                     }
                 }
                 response.headers_mut().insert(CONTENT_LENGTH, HeaderValue::from(length));
@@ -703,7 +778,7 @@ impl Handler {
     }
 
     pub async fn response(&mut self, res: Response<Body>) -> Response<Body> {
-        if self.flow == 0 {
+        if self.flow == 0 && self.sent.0.is_empty() {
             return res;
         }
         let id = self.flow;
@@ -721,50 +796,58 @@ impl Handler {
         }
         let (method, url) = self.sent.clone();
         if rules.active("scripts") && rules.scripts.iter().any(|s| matches(&s.pattern, &url)) {
-            let original = match read_all(body).await {
-                Ok(bytes) => bytes,
+            body = match buffer(body, &parts.headers).await {
+                Ok(Buffered::Whole(original)) => {
+                    let headers = to_pairs(&parts.headers);
+                    let shown = decode_body(&original, &headers);
+                    let message = json!([
+                        { "status": parts.status.as_u16(), "headers": script::header_object(&headers), "body": shown },
+                        { "method": method, "url": url },
+                    ]);
+                    let edit = scripted(&rules, &url, "onResponse", message).await;
+                    self.shared.store.update(id, |f| f.edits.push("Script".into()));
+                    match edit.and_then(|e| edit_response(&mut parts, original, shown, e.unwrap_or_default())) {
+                        Ok(body) => body,
+                        Err(error) => return self.fail(error),
+                    }
+                }
+                Ok(Buffered::Stream(stream)) => {
+                    self.shared.store.update(id, |f| f.edits.push("Script skipped".into()));
+                    stream
+                }
                 Err(error) => return self.fail(error),
             };
-            let headers = to_pairs(&parts.headers);
-            let shown = decode_body(&original, &headers);
-            let message = json!([
-                { "status": parts.status.as_u16(), "headers": script::header_object(&headers), "body": shown },
-                { "method": method, "url": url },
-            ]);
-            let edit = scripted(&rules, &url, "onResponse", message).await;
-            body = match edit
-                .and_then(|e| edit_response(&mut parts, original, shown, e.unwrap_or_default()))
-            {
-                Ok(body) => body,
-                Err(error) => return self.fail(error),
-            };
-            self.shared.store.update(id, |f| f.edits.push("Script".into()));
         }
 
         if self.response_breakpoint {
-            let original = match read_all(body).await {
-                Ok(bytes) => bytes,
-                Err(error) => return self.fail(error),
-            };
-            let headers = to_pairs(&parts.headers);
-            let shown = decode_body(&original, &headers);
-            let paused = Paused {
-                phase: "response",
-                method: String::new(),
-                url: String::new(),
-                status: Some(parts.status.as_u16()),
-                headers,
-                body: shown.clone(),
-            };
-            let edit = self.shared.store.pause(id, paused).await;
-            if edit.abort {
-                return self.fail("aborted at breakpoint".into());
-            }
-            if changed(&edit) {
-                self.shared.store.update(id, |f| f.edits.push("Breakpoint".into()));
-            }
-            body = match edit_response(&mut parts, original, shown, edit) {
-                Ok(body) => body,
+            body = match buffer(body, &parts.headers).await {
+                Ok(Buffered::Whole(original)) => {
+                    let headers = to_pairs(&parts.headers);
+                    let shown = decode_body(&original, &headers);
+                    let paused = Paused {
+                        phase: "response",
+                        method: String::new(),
+                        url: String::new(),
+                        status: Some(parts.status.as_u16()),
+                        headers,
+                        body: shown.clone(),
+                    };
+                    let edit = self.shared.store.pause(id, paused).await;
+                    if edit.abort {
+                        return self.fail("aborted at breakpoint".into());
+                    }
+                    if changed(&edit) {
+                        self.shared.store.update(id, |f| f.edits.push("Breakpoint".into()));
+                    }
+                    match edit_response(&mut parts, original, shown, edit) {
+                        Ok(body) => body,
+                        Err(error) => return self.fail(error),
+                    }
+                }
+                Ok(Buffered::Stream(stream)) => {
+                    self.shared.store.update(id, |f| f.edits.push("Breakpoint skipped".into()));
+                    stream
+                }
                 Err(error) => return self.fail(error),
             };
         }

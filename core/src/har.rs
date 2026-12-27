@@ -1,5 +1,8 @@
 //! HAR 1.2 export and import.
-use crate::flow::{Flow, Headers, State, decode_body, header};
+use crate::{
+    flow::{Flow, Headers, State, decode_bytes, header},
+    importers::{finish, iso_ms},
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde_json::{Value, json};
 
@@ -35,10 +38,13 @@ fn iso8601(ms: u64) -> String {
 
 fn content(body: &[u8], headers: &Headers) -> Value {
     let mime = header(headers, "content-type").unwrap_or_default();
-    match decode_body(body, headers) {
-        Some(text) => json!({ "size": text.len(), "mimeType": mime, "text": text }),
-        None => {
-            json!({ "size": body.len(), "mimeType": mime, "text": BASE64.encode(body), "encoding": "base64" })
+    // HAR bodies are written without their content encoding, binary ones too.
+    let bytes = decode_bytes(body, headers).unwrap_or_else(|| body.to_vec());
+    match String::from_utf8(bytes) {
+        Ok(text) => json!({ "size": text.len(), "mimeType": mime, "text": text }),
+        Err(e) => {
+            let bytes = e.as_bytes();
+            json!({ "size": bytes.len(), "mimeType": mime, "text": BASE64.encode(bytes), "encoding": "base64" })
         }
     }
 }
@@ -78,7 +84,8 @@ fn headers_of(value: &Value) -> Headers {
         .flatten()
         .map(|h| (text(&h["name"]), text(&h["value"])))
         // HAR bodies are already decoded.
-        .filter(|(name, _)| !name.eq_ignore_ascii_case("content-encoding"))
+        // HTTP/2 pseudo-headers cannot be sent again.
+        .filter(|(name, _)| !name.starts_with(':') && !name.eq_ignore_ascii_case("content-encoding"))
         .collect()
 }
 
@@ -96,22 +103,20 @@ pub fn import(har: &Value) -> Result<Vec<Flow>, String> {
         .iter()
         .map(|e| {
             let (request, response) = (&e["request"], &e["response"]);
-            let res_body = body_of(&response["content"]);
-            Flow {
+            let flow = Flow {
+                time: e["startedDateTime"].as_str().and_then(iso_ms).unwrap_or_default(),
                 method: request["method"].as_str().unwrap_or("GET").into(),
                 url: request["url"].as_str().unwrap_or_default().into(),
                 req_headers: headers_of(&request["headers"]),
-                req_body: body_of(&request["postData"]),
                 status: response["status"]
                     .as_u64()
                     .and_then(|s| u16::try_from(s).ok()),
                 res_headers: headers_of(&response["headers"]),
-                size: res_body.len(),
-                res_body,
                 duration: e["time"].as_f64().map(|t| t as u64),
                 state: State::Done,
                 ..Flow::default()
-            }
+            };
+            finish(flow, body_of(&request["postData"]), body_of(&response["content"]))
         })
         .collect())
 }
