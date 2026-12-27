@@ -96,7 +96,7 @@ fn url_of(scheme: &str, host: &str, port: Option<u64>, path: &str) -> String {
     format!("{scheme}://{host}{port}{slash}{path}")
 }
 
-fn finish(mut f: Flow, req: Vec<u8>, res: Vec<u8>) -> Flow {
+pub(crate) fn finish(mut f: Flow, req: Vec<u8>, res: Vec<u8>) -> Flow {
     f.set_req_body(req);
     f.size = res.len();
     f.set_res_body(res);
@@ -156,7 +156,7 @@ fn proxyman(files: &[(String, Vec<u8>)]) -> Vec<Flow> {
 // ---- Charles ----
 
 /// Milliseconds since the epoch from an ISO 8601 time with an offset.
-fn iso_ms(s: &str) -> Option<u64> {
+pub(crate) fn iso_ms(s: &str) -> Option<u64> {
     let (date, rest) = s.split_once('T')?;
     let mut d = date.split('-').map(|p| p.parse::<i64>().ok());
     let (y, m, day) = (d.next()??, d.next()??, d.next()??);
@@ -173,7 +173,7 @@ fn iso_ms(s: &str) -> Option<u64> {
     let (hms, frac) = clock.split_once('.').unwrap_or((clock, "0"));
     let mut t = hms.split(':').map(|p| p.parse::<i64>().ok());
     let (h, mi, sec) = (t.next()??, t.next()??, t.next()??);
-    let millis: i64 = format!("{frac:0<3}")[..3].parse().ok()?;
+    let millis: i64 = format!("{frac:0<3}").get(..3)?.parse().ok()?;
     let (y2, m2) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
     let era = y2.div_euclid(400);
     let yoe = y2 - era * 400;

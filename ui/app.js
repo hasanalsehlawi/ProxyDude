@@ -807,7 +807,9 @@ async function refresh() {
 /* Tools: code generation and diff */
 
 const quote = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
-const sendable = (f) => f.reqHeaders.filter(([k]) => !/^(host|content-length|connection)$|^:/i.test(k));
+// Bodies are shown decoded, so their content-encoding must not be sent with them.
+const decodedHeaders = (headers) => headers.filter(([k]) => k.toLowerCase() !== 'content-encoding');
+const sendable = (f) => decodedHeaders(f.reqHeaders).filter(([k]) => !/^(host|content-length|connection)$|^:/i.test(k));
 
 const GENERATORS = {
   cURL: (f) => [`curl -X ${quote(f.method)} ${quote(f.url)}`,
@@ -831,9 +833,22 @@ function codeView(f) {
     button('Copy', () => navigator.clipboard.writeText(output.textContent), { className: 'primary' }));
 }
 
+/*
+ * JSON that keeps numbers exactly as written. JSON.parse rounds large IDs, so numbers
+ * that would change are carried as marked strings and unmarked when printed.
+ */
+const MARK = '\u0001';
+function parseJson(text) {
+  JSON.parse(text); // the text itself must be valid
+  return JSON.parse(text.replace(/("(?:\\.|[^"\\])*")|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
+    (token, string) => (string || String(Number(token)) === token ? token : `"\\u0001${token}"`)));
+}
+const toJson = (value, indent) => JSON.stringify(value, null, indent)?.replace(/"\\u0001([-+.\deE]+)"/g, '$1');
+const exactNumber = (v) => typeof v === 'string' && v.startsWith(MARK);
+
 function prettyText(body) {
   try {
-    return JSON.stringify(JSON.parse(body), null, 2);
+    return toJson(parseJson(body), 2);
   } catch {
     return body ?? '(binary)';
   }
@@ -952,7 +967,7 @@ function marked(text, q) {
   return parts;
 }
 
-const jsonKind = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
+const jsonKind = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : exactNumber(v) ? 'number' : typeof v);
 
 /** A tree node: a caret row that opens a lazily built list of children. */
 function branch(head, build, open) {
@@ -987,7 +1002,7 @@ function jsonTree(root, q, mode) {
     e.preventDefault();
     e.stopPropagation();
     openMenu(e.clientX, e.clientY, {}, [
-      ['Copy Value', () => copy(typeof value === 'string' ? value : JSON.stringify(value, null, 2), 'value')],
+      ['Copy Value', () => copy(exactNumber(value) ? value.slice(1) : typeof value === 'string' ? value : toJson(value, 2), 'value')],
       ['Copy Path', () => copy(path, 'path')],
       ['Copy Key', () => copy(String(key ?? ''), 'key'), { disabled: key === null }],
     ]);
@@ -997,7 +1012,7 @@ function jsonTree(root, q, mode) {
     const label = key === null ? [] : [el('span', { className: 'key' }, ...marked(typeof key === 'number' ? String(key) : `"${key}"`, q)), ': '];
     const kind = jsonKind(value);
     if (kind !== 'object' && kind !== 'array') {
-      const text = JSON.stringify(value);
+      const text = toJson(value);
       const row = el('div', { className: 'tleaf' }, ...label,
         el('span', { className: kind === 'string' ? 'string' : kind === 'number' ? 'number' : 'literal' }, ...marked(text, q)));
       row.oncontextmenu = (e) => menuFor(e, value, key, path);
@@ -1078,8 +1093,8 @@ function makeView(type, body, ctype, bytes) {
   if (body === null) return null;
   if (type === 'JSON') {
     try {
-      const data = JSON.parse(body);
-      return { label: 'JSON', data, pretty: () => { const text = JSON.stringify(data, null, 2); return text.length < HIGHLIGHT_LIMIT ? highlight(text) : el('pre', { textContent: text }); } };
+      const data = parseJson(body);
+      return { label: 'JSON', data, pretty: () => { const text = toJson(data, 2); return text.length < HIGHLIGHT_LIMIT ? highlight(text) : el('pre', { textContent: text }); } };
     } catch {
       return null;
     }
@@ -1189,7 +1204,7 @@ function inspector() {
   const connect = f.method === 'CONNECT';
   let graphql = null;
   try {
-    const body = JSON.parse(f.reqBody);
+    const body = parseJson(f.reqBody);
     if (typeof body.query === 'string') graphql = body;
   } catch {
     // Not a GraphQL request.
@@ -1205,7 +1220,7 @@ function inspector() {
     ...(graphql && {
       GraphQL: () => el('div', {},
         el('pre', { textContent: `${graphql.operationName ?? ''}\n${graphql.query}` }),
-        highlight(JSON.stringify(graphql.variables ?? {}, null, 2))),
+        highlight(toJson(graphql.variables ?? {}, 2))),
     }),
     ...(f.reqProto && { Protobuf: () => el('pre', { textContent: f.reqProto }) }),
     Raw: raw(`${f.method} ${url.pathname}${url.search}`, f.reqHeaders, f.reqBody),
@@ -1264,6 +1279,8 @@ async function select(id) {
 async function enableSsl(host) {
   const rules = await invoke('get_rules');
   rules.sslHosts = [...new Set([...rules.sslHosts, host])];
+  rules.sslDisabled = rules.sslDisabled.filter((h) => h !== host);
+  rules.off = rules.off.filter((f) => f !== 'ssl');
   await invoke('set_rules', { rules });
   $('inspector').replaceChildren(placeholder(`SSL proxying is on for ${host}. Repeat the request.`));
 }
@@ -1280,8 +1297,8 @@ function field(label, value, rows = 1) {
  * Format, minify and validity checks for a body textarea. A body shown pretty-printed but not edited
  * is still sent exactly as received; `value()` gives what to send.
  */
-function editorTools(input, typeOf, auto = true) {
-  let original = input.value;
+function editorTools(input, typeOf, auto = true, received = input.value) {
+  let original = received;
   let untouched = false;
   const note = el('span', { className: 'fhint' });
   const check = () => {
@@ -1304,9 +1321,9 @@ function editorTools(input, typeOf, auto = true) {
     untouched = keep;
     check();
   };
-  const reset = () => {
-    original = input.value;
-    const pretty = input.disabled ? null : formatText(original, typeOf());
+  const reset = (raw = input.value) => {
+    original = raw;
+    const pretty = input.disabled ? null : formatText(input.value, typeOf());
     if (pretty !== null) set(pretty, true);
     else { untouched = false; check(); }
   };
@@ -1318,11 +1335,15 @@ function editorTools(input, typeOf, auto = true) {
       set(text, false);
     }, { title: 'Pretty-print JSON, XML or HTML' }),
     button('Minify', () => {
-      try { set(JSON.stringify(JSON.parse(input.value)), false); } catch { notify('Only valid JSON can be minified'); }
+      try { set(toJson(parseJson(input.value)), false); } catch { notify('Only valid JSON can be minified'); }
     }, { title: 'Remove whitespace from JSON' }),
     note);
-  if (auto) reset(); else check();
-  return { node, reset, value: () => (untouched ? original : input.value) };
+  if (auto) reset(received); else check();
+  const value = () => {
+    if (untouched || input.value === original.replace(/\r\n?/g, '\n')) return original;
+    return original.includes('\r\n') ? input.value.replace(/\n/g, '\r\n') : input.value;
+  };
+  return { node, reset, value };
 }
 
 function breakpointForm(id, paused) {
@@ -1335,7 +1356,7 @@ function breakpointForm(id, paused) {
     body: field(paused.body === null ? 'Body (binary, unchanged)' : 'Body', paused.body, 8),
   };
   fields.body.input.disabled = paused.body === null;
-  const tools = editorTools(fields.body.input, () => contentType(parseHeaders(fields.headers.input.value)));
+  const tools = editorTools(fields.body.input, () => contentType(parseHeaders(fields.headers.input.value)), true, paused.body ?? '');
   const resume = (edit) => invoke('resume', { id, edit }).then(refresh);
   return el('div', { className: 'breakpoint' },
     el('h3', { className: 'orange', textContent: `Paused on ${paused.phase}` }),
@@ -1367,7 +1388,7 @@ function sheet(title, ...content) {
 function formatText(text, type) {
   if (/json/.test(type) || /^\s*[[{]/.test(text)) {
     try {
-      return JSON.stringify(JSON.parse(text), null, 2);
+      return toJson(parseJson(text), 2);
     } catch {
       return null;
     }
@@ -1392,17 +1413,20 @@ function responseView(f) {
 function composer({ method = 'GET', url = '', headers = [], body = '', response = null, from = null } = {}) {
   const m = field('Method', method);
   const u = field('URL', url);
-  const h = field('Headers', headerText(headers), 6);
-  const b = field('Body', body ?? '', 10);
+  // A binary body cannot be edited: the original bytes and encoding are sent again.
+  const binary = body === null;
+  const h = field('Headers', headerText(binary ? headers : decodedHeaders(headers)), 6);
+  const b = field(binary ? 'Body (binary, sent unchanged)' : 'Body', body ?? '', 10);
+  b.input.disabled = binary;
   const out = el('div', { className: 'composer-out' }, responseView(response));
-  const tools = editorTools(b.input, () => contentType(parseHeaders(h.input.value)));
+  const tools = editorTools(b.input, () => contentType(parseHeaders(h.input.value)), true, body ?? '');
   $('sheet').classList.add('wide');
   sheet('Compose request', el('div', { className: 'composer' },
     el('div', { className: 'composer-in' }, m.node, u.node, h.node, b.node, tools.node,
       el('div', { className: 'row' }, button('Send', async () => {
         out.replaceChildren(responseView({ state: 'pending' }));
         const id = await invoke('send', {
-          method: m.input.value, url: u.input.value, headers: parseHeaders(h.input.value), body: tools.value(), from,
+          method: m.input.value, url: u.input.value, headers: parseHeaders(h.input.value), body: binary ? null : tools.value(), from,
         });
         await refresh();
         if (id) {
@@ -1483,7 +1507,7 @@ const CATEGORIES = [
   },
   {
     id: 'allow', title: 'Allow List', key: 'allow', plain: true,
-    help: 'When this list is not empty, only matching requests are recorded. Others still pass through.',
+    help: 'When this list is not empty, only matching requests are recorded. Rules still apply to the others, except breakpoints.',
     fields: [['value', 'URL pattern', 'https://api.example.com/*']],
   },
   {
@@ -1606,7 +1630,7 @@ function ruleEditor(category, rules, index, save) {
     let file = old.dir ? '' : old.file ?? '';
     let folder = old.dir ? old.file ?? '' : '';
     const message = el('textarea', { value: old.message ?? '', spellcheck: false, placeholder: 'HTTP/1.1 200 OK\ncontent-type: application/json\n\n{ "ok": true }' });
-    const tools = editorTools(message, () => (/^\s*HTTP\//.test(message.value) ? contentType(parseHeaders((message.value.split(/\r?\n\r?\n/)[0] ?? '').split(/\r?\n/).slice(1).join('\n'))) : ''), false);
+    const tools = editorTools(message, () => (/^\s*HTTP\//.test(message.value) ? contentType(parseHeaders((message.value.split(/\r?\n\r?\n/)[0] ?? '').split(/\r?\n/).slice(1).join('\n'))) : ''), false, old.message ?? '');
     const filePath = el('div', { className: 'dim path' });
     const folderPath = el('div', { className: 'dim path' });
     const showPaths = () => {
@@ -1638,7 +1662,7 @@ function ruleEditor(category, rules, index, save) {
     const status = field('Status', old.status ?? 200);
     const headers = field('Headers', headerText(old.headers ?? [['content-type', 'application/json']]), 4);
     const text = el('textarea', { value: old.body ?? '', spellcheck: false });
-    const tools = editorTools(text, () => contentType(parseHeaders(headers.input.value)), index != null);
+    const tools = editorTools(text, () => contentType(parseHeaders(headers.input.value)), index != null, old.body ?? '');
     target = el('div', { className: 'card' }, status.node, headers.node, el('div', { className: 'field' }, 'Body', codeEditor(text)), tools.node);
     collect = () => ({ status: Number(status.input.value), headers: parseHeaders(headers.input.value), body: tools.value() });
   } else if (kind === 'mapRemote') {
@@ -1861,7 +1885,7 @@ async function mockSheet(f) {
   });
   const values = { pattern: urlPattern(f.url), status: f.status ?? 200, headers: headerText(kept), body: f.resBody ?? '' };
   for (const input of form.querySelectorAll('input[name], textarea[name]')) input.value = values[input.name];
-  form.tools?.reset();
+  form.tools?.reset(values.body);
   form.lastChild.textContent = 'Mock this endpoint';
   sheet('Mock this endpoint',
     el('p', { className: 'help', textContent: 'Requests matching the pattern get this response instead of the real one. Edit anything below.' }),
@@ -1886,7 +1910,10 @@ function remoteSheet(f) {
 /** Repeats requests and jumps to the first new one so the result is visible. */
 async function repeatIds(ids) {
   let first = 0;
-  for (const id of ids) first ||= await invoke('repeat', { id });
+  for (const id of ids) {
+    const sent = await invoke('repeat', { id });
+    first ||= sent;
+  }
   await refresh();
   if (first) {
     picked = new Set([first]);
@@ -2723,7 +2750,8 @@ async function indicators() {
     chip(`Breakpoints ${stops || 'off'}`, stops ? 'purple' : 'off', 'Breakpoint rules', () => rulesView('breakpoints')),
     chip(rules.noCache ? 'Caching disabled' : 'Caching on', rules.noCache ? 'orange' : 'off',
       'Click to turn cache bypass on or off', async () => {
-        await invoke('set_rules', { rules: { ...rules, noCache: !rules.noCache } });
+        const latest = await invoke('get_rules'); // another edit may have landed since this was drawn
+        await invoke('set_rules', { rules: { ...latest, noCache: !rules.noCache } });
         return indicators();
       }));
 }

@@ -1,7 +1,7 @@
 use crate::flow::{Edit, Flow, Message, Paused, State, decode_body, now};
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard},
 };
 use tokio::sync::oneshot;
 
@@ -10,7 +10,8 @@ const MAX_MESSAGES: usize = 1000;
 
 #[derive(Default)]
 struct Inner {
-    flows: VecDeque<Flow>,
+    /// Shared so that a search can read a snapshot without holding the lock.
+    flows: VecDeque<Arc<Flow>>,
     resumers: HashMap<u64, oneshot::Sender<Edit>>,
     next_id: u64,
 }
@@ -27,23 +28,26 @@ impl Store {
         let mut inner = self.lock();
         inner.next_id += 1;
         flow.id = inner.next_id;
-        if inner.flows.len() >= MAX_FLOWS {
+        // The cap is for captured traffic; opened files neither count nor push it out.
+        let live = |f: &&Arc<Flow>| f.origin.is_empty();
+        if flow.origin.is_empty() && inner.flows.iter().filter(live).count() >= MAX_FLOWS {
             let oldest = inner
                 .flows
                 .iter()
-                .position(|f| f.state != State::Paused)
-                .unwrap_or(0);
-            inner.flows.remove(oldest);
+                .position(|f| f.origin.is_empty() && f.state != State::Paused);
+            if let Some(oldest) = oldest {
+                inner.flows.remove(oldest);
+            }
         }
         let id = flow.id;
-        inner.flows.push_back(flow);
+        inner.flows.push_back(Arc::new(flow));
         id
     }
 
     pub fn update(&self, id: u64, change: impl FnOnce(&mut Flow)) {
         let mut inner = self.lock();
         if let Ok(i) = inner.flows.binary_search_by_key(&id, |f| f.id) {
-            change(&mut inner.flows[i]);
+            change(Arc::make_mut(&mut inner.flows[i]));
         }
     }
 
@@ -68,7 +72,7 @@ impl Store {
     }
 
     pub fn get(&self, id: u64) -> Option<Flow> {
-        self.lock().flows.iter().find(|f| f.id == id).cloned()
+        self.lock().flows.iter().find(|f| f.id == id).map(|f| Flow::clone(f))
     }
 
     pub fn filter<T>(&self, query: &str, map: impl Fn(&Flow) -> T) -> Vec<T> {
@@ -87,12 +91,9 @@ impl Store {
                 || decode_body(&f.res_body, &f.res_headers).is_some_and(|b| has(&b))
                 || f.messages.iter().any(|m| has(&m.text))
         };
-        self.lock()
-            .flows
-            .iter()
-            .filter(|f| found(f))
-            .map(map)
-            .collect()
+        // Searching large bodies must not stall the proxy.
+        let flows: Vec<Arc<Flow>> = self.lock().flows.iter().cloned().collect();
+        flows.iter().filter(|f| found(f)).map(|f| map(f)).collect()
     }
 
     pub fn delete(&self, id: u64) {
@@ -135,5 +136,19 @@ impl Store {
             .resumers
             .remove(&id)
             .is_some_and(|s| s.send(edit).is_ok())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn traffic_can_be_recorded_while_a_search_runs() {
+        let store = Store::default();
+        store.add(Flow::default());
+        // Would deadlock if the lock were held while flows are read.
+        let seen = store.filter("", |_| store.add(Flow::default()));
+        assert_eq!((seen.len(), store.filter("", |f| f.id).len()), (1, 2));
     }
 }

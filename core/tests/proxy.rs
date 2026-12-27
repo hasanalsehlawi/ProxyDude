@@ -571,3 +571,120 @@ async fn recording_can_be_paused_without_blocking_traffic() {
     raw(engine.port(), format!("GET {url} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")).await;
     wait_for(&engine, "", 1).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bad_rules_and_busy_ports_do_not_stop_the_proxy() {
+    let dir = std::env::temp_dir().join(format!("proxydude-start-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("rules.json"), "{").unwrap();
+    let engine = Engine::start(&dir, 0, vec![]).await.unwrap();
+    assert!(!engine.warnings.is_empty());
+    assert!(dir.join("rules.invalid.json").exists());
+    assert!(Engine::start(&dir, 0, vec![]).await.is_err(), "a second instance");
+    drop(engine);
+
+    let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let up = upstream(None).await;
+    let reverse = |port| Reverse { port, target: format!("http://127.0.0.1:{up}") };
+    let rules = Rules {
+        reverse: vec![reverse(busy.local_addr().unwrap().port()), reverse(free)],
+        ..Rules::default()
+    };
+    fs::write(dir.join("rules.json"), serde_json::to_vec(&rules).unwrap()).unwrap();
+    let engine = Engine::start(&dir, 0, vec![]).await.unwrap();
+    assert_eq!(engine.warnings.len(), 1);
+    let direct = format!("GET /r HTTP/1.1\r\nHost: 127.0.0.1:{free}\r\nConnection: close\r\n\r\n");
+    assert!(raw(free, direct).await.ends_with("GET /r "));
+    // Other rules can still be saved while that port is busy.
+    engine.set_rules(Rules { no_cache: true, ..rules }).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rules_keep_bodies_headers_and_apply_when_not_recording() {
+    let dir = std::env::temp_dir().join(format!("proxydude-keepall-{}", std::process::id()));
+    fs::create_dir_all(dir.join("site")).unwrap();
+    fs::write(dir.join("site/a b.txt"), "spaced").unwrap();
+    let engine = Engine::start(&dir, 0, vec![]).await.unwrap();
+    let (proxy, up) = (engine.port(), upstream(None).await);
+    let local = |pattern: &str, file: String, message: &str| MapLocal {
+        enabled: true,
+        scope: Default::default(),
+        pattern: pattern.into(),
+        dir: message.is_empty(),
+        file,
+        message: message.into(),
+        delay_ms: 0,
+    };
+    engine
+        .set_rules(Rules {
+            map_local: vec![
+                local("http://x.invalid/bare", String::new(), "HTTP/1.1 200 OK\n\nbody"),
+                local("http://x.invalid/cookies", String::new(), "HTTP/1.1 200 OK\nSet-Cookie: a=1\nSet-Cookie: b=2\n\n"),
+                local("http://x.invalid/site/*", dir.join("site").display().to_string(), ""),
+            ],
+            scripts: vec![Script {
+                pattern: "*/big".into(),
+                code: "function onRequest(r) { r.body = 'gone'; return r }".into(),
+            }],
+            ..Rules::default()
+        })
+        .unwrap();
+    engine.set_recording(false);
+    assert!(raw(proxy, get("http://x.invalid/bare")).await.ends_with("\r\n\r\nbody"));
+    let cookies = raw(proxy, get("http://x.invalid/cookies")).await.to_lowercase();
+    assert!(cookies.contains("set-cookie: a=1") && cookies.contains("set-cookie: b=2"), "{cookies}");
+    assert!(raw(proxy, get("http://x.invalid/site/a%20b.txt")).await.ends_with("spaced"));
+    // A body too large to edit passes through whole.
+    let body = "x".repeat(11 << 20);
+    let out = raw(proxy, format!("POST http://127.0.0.1:{up}/big HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())).await;
+    assert!(out.starts_with("HTTP/1.1 200") && out.ends_with(&body), "{}", &out[..200.min(out.len())]);
+    assert!(engine.list("").is_empty());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn imports_larger_than_the_live_limit_are_kept() {
+    let dir = std::env::temp_dir().join(format!("proxydude-import-{}", std::process::id()));
+    let engine = Engine::start(&dir, 0, vec![]).await.unwrap();
+    let entry = r#"{"request":{"method":"GET","url":"http://a.invalid/x","headers":[{"name":":authority","value":"a.invalid"}]},"response":{"status":200,"headers":[],"content":{}}}"#;
+    let har = dir.join("big.har");
+    fs::write(&har, format!(r#"{{"log":{{"entries":[{}]}}}}"#, vec![entry; 1500].join(","))).unwrap();
+    engine.import(&har).unwrap();
+    assert_eq!(engine.list("").len(), 1500);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leftover_system_proxy_is_undone_even_when_startup_fails() {
+    let dir = std::env::temp_dir().join(format!("proxydude-restore-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    // A service that no longer exists, so no setting on this Mac is changed.
+    let backup = dir.join("sysproxy.json");
+    fs::write(&backup, r#"[{"service":"ProxyDude test (none)","kind":"webproxy","enabled":false,"server":"","port":""}]"#).unwrap();
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    assert!(Engine::start(&dir, held.local_addr().unwrap().port(), vec![]).await.is_err());
+    assert!(!backup.exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn imported_har_keeps_time_and_size_repeats_and_exports_binary() {
+    let dir = std::env::temp_dir().join(format!("proxydude-har-{}", std::process::id()));
+    let engine = Engine::start(&dir, 0, vec![]).await.unwrap();
+    let up = upstream(None).await;
+    let har = dir.join("in.har");
+    fs::write(&har, format!(r#"{{"log":{{"entries":[{{"startedDateTime":"2024-01-01T00:00:01.000Z",
+        "request":{{"method":"GET","url":"http://127.0.0.1:{up}/h2","headers":[{{"name":":authority","value":"x"}},{{"name":":method","value":"GET"}}]}},
+        "response":{{"status":200,"headers":[],"content":{{"text":"AP/+","encoding":"base64"}}}}}}]}}}}"#)).unwrap();
+    engine.import(&har).unwrap();
+    let flow = engine.list("")[0].clone();
+    assert_eq!((flow["time"].as_u64(), flow["size"].as_u64()), (Some(1_704_067_201_000), Some(3)), "{flow}");
+    assert_ne!(engine.repeat(flow["id"].as_u64().unwrap()).await.unwrap(), 0);
+    let out = dir.join("out.har");
+    engine.export(&out, Some(&[flow["id"].as_u64().unwrap()])).unwrap();
+    let saved: Value = serde_json::from_slice(&fs::read(&out).unwrap()).unwrap();
+    assert_eq!(saved["log"]["entries"][0]["response"]["content"]["text"], "AP/+");
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -39,6 +39,29 @@ pub fn upstream(rules: &Rules) -> io::Result<Option<(bool, String)>> {
     }
 }
 
+/// Whether `ip` belongs to this Mac: loopback, unspecified or any interface.
+pub fn is_local(ip: IpAddr) -> bool {
+    let ip = ip.to_canonical();
+    // Only an address of this machine can be bound.
+    ip.is_loopback() || ip.is_unspecified() || std::net::UdpSocket::bind((ip, 0)).is_ok()
+}
+
+/// For a network device: refuses a connection that ended up on this Mac, unless the
+/// owner's own rules sent it there.
+pub fn guard(rules: &Rules, host: &str, port: u16, stream: &TcpStream) -> io::Result<()> {
+    let by_rule = !rules.upstream.is_empty()
+        || rules.active("dns") && rules.dns.iter().any(|d| matches(&d.host, host))
+        || rules.active("mapRemote")
+            && rules.map_remote.iter().filter_map(|r| r.target.parse::<Uri>().ok()).any(|t| {
+                let default = if t.scheme_str() == Some("http") { 80 } else { 443 };
+                t.host() == Some(host) && t.port_u16().unwrap_or(default) == port
+            });
+    if !by_rule && is_local(stream.peer_addr()?.ip()) {
+        return Err(io::Error::other("local address"));
+    }
+    Ok(())
+}
+
 /// Reads an HTTP head byte by byte so nothing after it is consumed.
 pub async fn read_head(stream: &mut TcpStream) -> io::Result<String> {
     let mut head = Vec::new();
@@ -171,7 +194,11 @@ impl rt::Write for Dialed {
 
 /// hyper connector built on `dial`.
 #[derive(Clone)]
-pub struct Dialer(pub Arc<Shared>);
+pub struct Dialer {
+    pub shared: Arc<Shared>,
+    /// Serves network devices, which must not reach this Mac.
+    pub remote: bool,
+}
 
 impl tower_service::Service<hyper::Uri> for Dialer {
     type Response = Dialed;
@@ -183,8 +210,9 @@ impl tower_service::Service<hyper::Uri> for Dialer {
     }
 
     fn call(&mut self, uri: Uri) -> Self::Future {
-        let rules = self.0.rules();
-        let shared = self.0.clone();
+        let rules = self.shared.rules();
+        let shared = self.shared.clone();
+        let remote = self.remote;
         Box::pin(async move {
             let plain = uri.scheme_str() == Some("http");
             let (stream, proxied) = match upstream(&rules)? {
@@ -193,6 +221,9 @@ impl tower_service::Service<hyper::Uri> for Dialer {
                     let host = uri.host().ok_or_else(|| io::Error::other("missing host"))?;
                     let port = uri.port_u16().unwrap_or(if plain { 80 } else { 443 });
                     let stream = dial(&rules, host, port).await?;
+                    if remote {
+                        guard(&rules, host.trim_start_matches('[').trim_end_matches(']'), port, &stream)?;
+                    }
                     shared.note_peer(host, port, &stream);
                     (stream, false)
                 }
@@ -202,5 +233,25 @@ impl tower_service::Service<hyper::Uri> for Dialer {
                 proxied,
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A name can resolve elsewhere when first checked and to this Mac when dialled.
+    #[tokio::test]
+    async fn guard_refuses_this_mac_unless_a_rule_asked_for_it() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        assert!(guard(&Rules::default(), "rebind.example", port, &stream).is_err());
+        assert!(is_local("::ffff:127.0.0.1".parse().unwrap()));
+        let rules = Rules {
+            dns: vec![crate::rules::Dns { host: "rebind.example".into(), address: "127.0.0.1".into() }],
+            ..Rules::default()
+        };
+        assert!(guard(&rules, "rebind.example", port, &stream).is_ok());
     }
 }

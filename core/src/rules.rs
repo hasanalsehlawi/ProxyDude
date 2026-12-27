@@ -198,12 +198,23 @@ impl Rules {
         !self.off.iter().any(|f| f == feature)
     }
 
-    pub fn load(path: &Path) -> io::Result<Self> {
-        match fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(e),
-        }
+    /// Loads the rules. A file that cannot be read is set aside so the app still starts,
+    /// and the reason is returned.
+    pub fn load(path: &Path) -> (Self, Option<String>) {
+        let error = match fs::read(path) {
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(rules) => return (rules, None),
+                Err(e) => e.to_string(),
+            },
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return (Self::default(), None),
+            Err(e) => e.to_string(),
+        };
+        let aside = path.with_extension("invalid.json");
+        let kept = match fs::rename(path, &aside) {
+            Ok(()) => format!("It was renamed to {}", aside.display()),
+            Err(e) => format!("It could not be renamed ({e})"),
+        };
+        (Self::default(), Some(format!("rules.json could not be read: {error}. {kept}; ProxyDude started with no rules.")))
     }
 }
 
@@ -224,7 +235,10 @@ pub fn parse_message(text: &str) -> (u16, Vec<(String, String)>, String) {
     let status = first.split_whitespace().nth(1).and_then(|s| s.parse().ok()).filter(|s| (100..=599).contains(s)).unwrap_or(200);
     let rest = &normal[first.len()..];
     let rest = rest.strip_prefix('\n').unwrap_or(rest);
-    let (head, body) = rest.split_once("\n\n").unwrap_or((rest, ""));
+    let (head, body) = match rest.strip_prefix('\n') {
+        Some(body) => ("", body),
+        None => rest.split_once("\n\n").unwrap_or((rest, "")),
+    };
     let headers = head
         .lines()
         .filter_map(|l| l.split_once(':'))
@@ -285,6 +299,12 @@ fn glob(pattern: &str, value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{matches, Rules, Scope};
+
+    #[test]
+    fn message_without_headers_keeps_its_body() {
+        let (status, headers, body) = super::parse_message("HTTP/1.1 201 Created\n\nbody\n\nmore");
+        assert_eq!((status, headers.len(), body.as_str()), (201, 0, "body\n\nmore"));
+    }
 
     #[test]
     fn globs() {

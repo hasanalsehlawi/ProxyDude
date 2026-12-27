@@ -16,7 +16,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 type Core<'a> = State<'a, Arc<Engine>>;
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list(core: Core, query: String, req_headers: Option<Vec<String>>, res_headers: Option<Vec<String>>) -> Vec<Value> {
     // Header columns are bounded so a request cannot ask for unbounded work.
     let cap = |v: Option<Vec<String>>| v.unwrap_or_default().into_iter().take(20).collect::<Vec<_>>();
@@ -66,9 +66,14 @@ async fn send(
     method: String,
     url: String,
     headers: Headers,
-    body: String,
+    body: Option<String>,
     from: Option<u64>,
 ) -> Result<u64, String> {
+    // No text means a binary body: the original bytes are sent again.
+    let body = match body {
+        Some(text) => text.into_bytes(),
+        None => core.request_bytes(from.ok_or("there is no body to send")?)?,
+    };
     let id = core.compose(&method, &url, headers, body).await?;
     if let Some(from) = from {
         core.inherit(id, from);
@@ -365,17 +370,19 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+fn show_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
 /// Handles a tray menu choice; `true` when it was one.
 fn tray_action(app: &AppHandle, id: &str) -> bool {
     let Some(core) = app.try_state::<Arc<Engine>>() else { return id.starts_with("t_") };
     match id {
-        "t_show" => {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.show();
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
-        }
+        "t_show" => show_window(app),
         "t_record" => core.set_recording(!core.recording()),
         "t_sys" => {
             let on = core.system_proxy_state() != "on";
@@ -455,6 +462,7 @@ fn build_menu(app: &tauri::App) -> tauri::Result<()> {
             return;
         }
         if matches!(id.as_str(), "rules" | "connect" | "settings" | "filters" | "update") {
+            show_window(&app);
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.eval(format!("window.__menu('{id}')"));
             }
@@ -529,6 +537,9 @@ fn main() {
             match tauri::async_runtime::block_on(Engine::start(&dir, port, vec![])) {
                 Ok(engine) => {
                     engine.restore_history();
+                    if !engine.warnings.is_empty() {
+                        app.dialog().message(engine.warnings.join("\n")).kind(MessageDialogKind::Warning).show(|_| {});
+                    }
                     let engine = Arc::new(engine);
                     let saver = engine.clone();
                     std::thread::spawn(move || loop {
@@ -548,6 +559,11 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            // Closing hides the window: the proxy keeps running from the menu bar.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                 open_paths(window.app_handle(), paths.clone());
             }
@@ -556,6 +572,9 @@ fn main() {
         .expect("failed to start ProxyDude");
 
     app.run(|app, event| {
+        if let RunEvent::Reopen { .. } = event {
+            show_window(app);
+        }
         if let RunEvent::Opened { urls } = &event {
             open_paths(app, urls.iter().filter_map(|u| u.to_file_path().ok()).collect());
         }
