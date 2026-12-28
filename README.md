@@ -78,6 +78,7 @@ The CA and its key are in `~/Library/Application Support/dev.proxydude.app`. Any
 - JavaScript scripting, network conditions, DNS overrides
 - Reverse proxy, upstream HTTP or SOCKS5 proxy, local SOCKS5 server
 - GraphQL and schema-less Protobuf/gRPC views
+- Export and import settings (rules and interface preferences) to one file, to back them up or move to another Mac
 - Sessions, HAR import/export, system proxy, root CA setup for the iOS Simulator
 
 ## Scripts

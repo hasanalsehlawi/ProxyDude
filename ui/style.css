@@ -220,6 +220,7 @@ dialog.wide .sheet-body { flex: 1; min-height: 0; padding: 0; }
 .rules-tab small { min-width: 20px; padding: 0 6px; border-radius: 9px; background: color-mix(in srgb, var(--text) 10%, transparent); text-align: center; font-size: 10px; }
 .rules-pane { flex: 1; min-width: 0; overflow: auto; padding: 4px 22px 22px; }
 .rules-pane h2 { margin: 16px 0 4px; font-size: 18px; }
+.import-risks { padding-left: 18px; overflow-wrap: anywhere; user-select: text; line-height: 1.45; }
 .help { margin: 0 0 14px; color: var(--dim); line-height: 1.45; }
 .none { color: var(--dim); }
 .rule-list { border: 1px solid var(--line); border-radius: 8px; }

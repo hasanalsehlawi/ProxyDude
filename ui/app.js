@@ -125,15 +125,16 @@ function readJson(key, fallback) {
   }
 }
 const blankRow = () => ({ on: true, field: 'URL', op: 'Contains', value: '' });
+const validRows = (rows) => (Array.isArray(rows) ? rows.filter((r) => r && FIELDS[r.field] && OPS[r.op] && typeof r.value === 'string').map((r) => ({ on: r.on !== false, field: r.field, op: r.op, value: r.value })) : []);
 const loadAdv = () => {
   const saved = readJson('advFilter', null);
-  const rows = Array.isArray(saved?.rows) ? saved.rows.filter((r) => r && FIELDS[r.field] && OPS[r.op] && typeof r.value === 'string').map((r) => ({ on: r.on !== false, field: r.field, op: r.op, value: r.value })) : [];
+  const rows = validRows(saved?.rows);
   return { rows: rows.length ? rows : [blankRow()], mode: saved?.mode === 'any' ? 'any' : 'all', open: false, name: typeof saved?.name === 'string' ? saved.name : null };
 };
 let adv = loadAdv();
 let savedFilters = (() => {
   const list = readJson('savedFilters', []);
-  return Array.isArray(list) ? list.filter((x) => x && typeof x.name === 'string' && Array.isArray(x.rows)) : [];
+  return Array.isArray(list) ? list.filter((x) => x && typeof x.name === 'string').map((x) => ({ ...x, rows: validRows(x.rows) })) : [];
 })();
 const advActive = () => adv.rows.filter((r) => r.on && r.value !== '');
 const persistAdv = () => localStorage.setItem('advFilter', JSON.stringify({ rows: adv.rows, mode: adv.mode, name: adv.name }));
@@ -609,7 +610,7 @@ const pinned = new Set();
 
 /** Highlight rules: a wildcard (`*` matches anything) or regex pattern plus a colour; first match wins. */
 let highlights = stored('highlights', []);
-if (!Array.isArray(highlights)) highlights = [];
+highlights = Array.isArray(highlights) ? highlights.filter((r) => r && typeof r.pattern === 'string' && typeof r.color === 'string') : [];
 const saveHighlights = () => {
   localStorage.setItem('highlights', JSON.stringify(highlights));
   render();
@@ -2309,7 +2310,7 @@ $('settings').onclick = run(() => settings());
 function commandPalette() {
   const actions = [
     ['Open Rules', () => rulesView()], ['Connect a device…', () => wizard()], ['Settings…', () => settings()],
-    ['Compose request', () => composer()], ['Show filters', () => toggleBar()], ['Clear all requests', () => confirmClear()],
+    ['Export settings…', exportSettings], ['Import settings…', importSettings], ['Compose request', () => composer()], ['Show filters', () => toggleBar()], ['Clear all requests', () => confirmClear()],
     ...CATEGORIES.map((c) => [`Rules: ${c.title}`, () => rulesView(c.id)]),
     ...savedSessions.map(({ name }) => [`Open saved: ${name}`, async () => { await invoke('saved_open', { name }); await refresh(); }]),
   ];
@@ -2409,6 +2410,9 @@ inspector();
 run(loadSaved)();
 const lanChoice = () => (['on', 'off'].includes(localStorage.getItem('lanChoice')) ? localStorage.getItem('lanChoice') : 'ask');
 run(async () => {
+  const imported = sessionStorage.getItem('imported');
+  sessionStorage.removeItem('imported');
+  if (imported) notify('Settings imported');
   const { lan, lanRemembered } = await showStatus();
   if (lan) return;
   const choice = lanChoice();
@@ -2417,7 +2421,7 @@ run(async () => {
     await showStatus();
     return notify('Wi-Fi access is on');
   }
-  if (choice === 'off') return;
+  if (choice === 'off' || imported) return; // not asked again after the reload
   const remember = el('input', { type: 'checkbox' });
   const decide = (on) => async () => {
     if (remember.checked) localStorage.setItem('lanChoice', on ? 'on' : 'off');
@@ -2543,6 +2547,70 @@ $('sheet').addEventListener('close', () => clearInterval(wizardTimer));
 
 /* Settings */
 
+/* Settings file: export and import */
+
+// What travels in the file. Wi-Fi access, the system proxy, traffic history and the certificate stay per Mac.
+const PREFERENCES = ['theme', 'accent', 'font', 'cols2', 'sort', 'bodyMode', 'highlights', 'highlightsOn', 'savedFilters', 'favorites', 'sideOrder', 'sideCollapsed'];
+const preferences = () => Object.fromEntries(PREFERENCES.map((key) => [key, localStorage.getItem(key)]).filter(([, value]) => value !== null));
+const writePreferences = (values) => {
+  for (const key of PREFERENCES) {
+    if (Object.hasOwn(values, key)) localStorage.setItem(key, values[key]);
+    else localStorage.removeItem(key);
+  }
+};
+// Errors go in a sheet: the footer is hidden behind the one the button was pressed in.
+const inSheet = (title, action) => async () => {
+  try {
+    await action();
+  } catch (err) {
+    sheet(title, el('p', { className: 'help', textContent: err.message ?? String(err) }));
+  }
+};
+const exportSettings = inSheet('Could not export settings', async () => {
+  if (await invoke('export_settings', { preferences: preferences() })) notify('Settings exported');
+});
+const importSettings = inSheet('Could not import settings', async () => {
+  const file = await invoke('open_settings');
+  if (file) confirmImport(file);
+});
+
+/** Lists what an imported file can do to this Mac's traffic and files, before anything changes. */
+function confirmImport({ rules, preferences: incoming }) {
+  const counts = CATEGORIES.filter((c) => c.key && !c.local && rules[c.key].length).map((c) => `${c.title}: ${rules[c.key].length}`);
+  const risks = [
+    ...rules.mapLocal.map((r) => (r.file ? `Answers ${r.pattern} with ${r.dir ? 'the files in' : 'the file'} ${r.file}` : null)),
+    ...rules.mapRemote.map((r) => `Sends ${r.pattern} to ${r.target}`),
+    ...rules.reverse.map((r) => `Opens local port ${r.port} for ${r.target}`),
+    ...rules.dns.map((r) => `Resolves ${r.host} to ${r.address}`),
+    ...rules.scripts.map((r) => `Runs a script on ${r.pattern}`),
+    rules.upstream ? `Sends all traffic through the proxy ${rules.upstream}` : null,
+    rules.socksPort ? `Opens a SOCKS5 server on local port ${rules.socksPort}` : null,
+    rules.sslHosts.length ? `Decrypts HTTPS for ${rules.sslHosts.join(', ')}` : null,
+  ].filter(Boolean);
+  sheet('Import settings?',
+    el('p', { className: 'help', textContent: 'This replaces your current rules and interface preferences. Only import a file you trust.' }),
+    el('p', { textContent: counts.length ? counts.join(' · ') : 'The file has no rules.' }),
+    ...(risks.length ? [el('h3', { textContent: 'Check these' }), el('ul', { className: 'import-risks' }, ...risks.map((text) => el('li', { textContent: text })))] : []),
+    el('div', { className: 'row' },
+      button('Replace my settings', inSheet('Could not import settings', () => applyImport(rules, incoming)), { className: 'danger' }),
+      button('Export current first…', exportSettings),
+      button('Cancel', () => $('sheet').close())));
+}
+
+async function applyImport(rules, incoming) {
+  const previous = { rules: await invoke('get_rules'), preferences: preferences() };
+  await invoke('set_rules', { rules }); // checks them again and changes nothing if it fails
+  try {
+    writePreferences(incoming);
+  } catch (err) {
+    writePreferences(previous.preferences);
+    await invoke('set_rules', { rules: previous.rules });
+    throw err;
+  }
+  sessionStorage.setItem('imported', '1');
+  location.reload(); // preferences are read at load
+}
+
 async function settings() {
   const { port, systemProxy, lan } = await invoke('status');
   const keepHistory = await invoke('get_keep_history');
@@ -2586,6 +2654,9 @@ async function settings() {
     row('Trust on this Mac', 'Add the ProxyDude certificate to your login keychain.', button('Trust', async () => { await invoke('trust_ca'); notify('Certificate trusted'); })),
     row('Trust in iOS Simulator', 'Install it in the booted simulator.', button('Install', async () => { await invoke('trust_simulator'); notify('Certificate installed in the Simulator'); })),
     row('Other devices', 'Step-by-step setup for iPhone, Android, Simulator and Mac.', button('Connect a device…', () => wizard())),
+    el('h3', { textContent: 'Backup' }),
+    row('Export settings', 'Save your rules and preferences to one file. It contains your rules as written, including any tokens or passwords in them. The certificate key and captured traffic are never included.', button('Export…', exportSettings)),
+    row('Import settings', 'Replace your rules and preferences with a file. Wi-Fi access, system proxy, traffic history and the certificate stay as they are on this Mac.', button('Import…', importSettings)),
     el('h3', { textContent: 'About' }),
     row('Created by Hasan Alsehlawi', 'Open source under the MIT licence.', githubButton),
     row(`Version ${version}`, 'Updates come from the GitHub releases page and are signature-checked.', button('Check for updates', () => checkUpdates())),

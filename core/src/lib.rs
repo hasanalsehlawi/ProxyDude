@@ -10,6 +10,7 @@ mod proto;
 pub mod rules;
 mod script;
 mod serve;
+pub mod settings;
 mod store;
 mod sysproxy;
 mod tee;
@@ -29,8 +30,9 @@ use hudsucker::{
 use hyper_util::{client::legacy::Client, rt::TokioExecutor};
 use rules::Rules;
 use serde_json::{Value, json};
+use settings::Settings;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs, io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     os::unix::fs::PermissionsExt,
@@ -488,6 +490,17 @@ impl Engine {
             return Err("the upstream proxy cannot be ProxyDude itself".into());
         }
         Ok(())
+    }
+
+    pub fn export_settings(&self, path: &Path, preferences: BTreeMap<String, String>) -> Result<(), String> {
+        Settings::new(self.rules().as_ref().clone(), preferences).write(path)
+    }
+
+    /// Reads and checks a settings file without applying it; `set_rules` does that.
+    pub fn read_settings(&self, path: &Path) -> Result<Settings, String> {
+        let settings = Settings::read(path)?;
+        self.validate(&settings.rules)?;
+        Ok(settings)
     }
 
     /// Opens and closes the reverse proxy and SOCKS ports to match the rules.

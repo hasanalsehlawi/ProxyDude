@@ -4,9 +4,10 @@ use proxydude_core::{
     Engine,
     flow::{Edit, Headers},
     rules::Rules,
+    settings::Settings,
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 use tauri::{
     AppHandle, Manager, RunEvent, State,
     menu::{CheckMenuItem, CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder},
@@ -193,6 +194,22 @@ async fn export_flows(app: AppHandle, core: Core<'_>, ids: Vec<u64>, session: Op
         Some(path) => core.export(&path.into_path().map_err(|e| e.to_string())?, Some(&ids)),
         None => Ok(()),
     }
+}
+
+#[tauri::command]
+async fn export_settings(app: AppHandle, core: Core<'_>, preferences: BTreeMap<String, String>) -> Result<bool, String> {
+    let dialog = app.dialog().file().add_filter("ProxyDude settings", &["json"]).set_file_name("proxydude-settings.json");
+    let Some(path) = dialog.blocking_save_file() else { return Ok(false) };
+    core.export_settings(&path.into_path().map_err(|e| e.to_string())?, preferences)?;
+    Ok(true)
+}
+
+/// The chosen file, checked but not applied, so the window can ask first.
+#[tauri::command]
+async fn open_settings(app: AppHandle, core: Core<'_>) -> Result<Option<Settings>, String> {
+    let dialog = app.dialog().file().add_filter("ProxyDude settings", &["json"]);
+    let Some(path) = dialog.blocking_pick_file() else { return Ok(None) };
+    core.read_settings(&path.into_path().map_err(|e| e.to_string())?).map(Some)
 }
 
 #[tauri::command]
@@ -523,6 +540,8 @@ fn main() {
             repeat,
             trust_simulator,
             export_flows,
+            export_settings,
+            open_settings,
             save_body,
             set_color,
             delete_flow

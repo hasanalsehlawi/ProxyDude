@@ -693,3 +693,35 @@ async fn imported_har_keeps_time_and_size_repeats_and_exports_binary() {
     assert_eq!(saved["log"]["entries"][0]["response"]["content"]["text"], "AP/+");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test]
+async fn settings_file_round_trips_and_a_bad_one_changes_nothing() {
+    let dir = std::env::temp_dir().join(format!("proxydude-settings-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let engine = Engine::start(&dir, 0, vec![]).await.unwrap();
+    let rules = Rules { block: vec!["*ads*".into()], ..Rules::default() };
+    engine.set_rules(rules).unwrap();
+
+    let file = dir.join("settings.json");
+    fs::write(&file, "old").unwrap();
+    engine.export_settings(&file, [("theme".to_string(), "nord".to_string())].into()).unwrap();
+    assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    let read = engine.read_settings(&file).unwrap();
+    assert_eq!((read.rules.block.as_slice(), read.preferences["theme"].as_str()), (&["*ads*".to_string()][..], "nord"));
+
+    let saved = fs::read(dir.join("rules.json")).unwrap();
+    for bad in [
+        "not json",
+        "{}",
+        r#"{"log":{"entries":[]}}"#,
+        r#"{"format":"proxydude-settings","version":2,"rules":{}}"#,
+        r#"{"format":"proxydude-settings","version":1}"#,
+        r#"{"format":"proxydude-settings","version":1,"rules":{"surprise":1}}"#,
+        r#"{"format":"proxydude-settings","version":1,"rules":{"mapRemote":[{"pattern":"*","target":"file:///etc/passwd"}]}}"#,
+    ] {
+        fs::write(&file, bad).unwrap();
+        assert!(engine.read_settings(&file).is_err(), "accepted {bad}");
+    }
+    assert_eq!(fs::read(dir.join("rules.json")).unwrap(), saved);
+    assert_eq!(engine.rules().block, ["*ads*"]);
+}
