@@ -97,6 +97,27 @@ pub fn disable(backup: &Path) -> io::Result<()> {
     }
 }
 
+/// Whether the proxy macOS applies to the active connection is this one. A VPN can bring its
+/// own settings without touching those of the network services. `None` when unknown.
+pub fn in_effect(port: u16) -> Option<bool> {
+    let output = Command::new("/usr/sbin/scutil").arg("--proxy").output().ok()?;
+    output.status.success().then(|| routes_to(&String::from_utf8_lossy(&output.stdout), port))
+}
+
+fn routes_to(scutil: &str, port: u16) -> bool {
+    // Keys indented further belong to per-interface sections.
+    let value = |key: &str| {
+        scutil.lines().find_map(|l| l.strip_prefix("  ")?.strip_prefix(key)?.strip_prefix(" : "))
+    };
+    let port = port.to_string();
+    value("ProxyAutoConfigEnable") != Some("1")
+        && ["HTTP", "HTTPS"].iter().all(|kind| {
+            value(&format!("{kind}Enable")) == Some("1")
+                && value(&format!("{kind}Proxy")) == Some("127.0.0.1")
+                && value(&format!("{kind}Port")) == Some(&port)
+        })
+}
+
 /// Whether every enabled network service still points at this proxy.
 pub fn active(port: u16) -> bool {
     let Ok(services) = networksetup(&["-listallnetworkservices"]) else {
@@ -112,4 +133,19 @@ pub fn active(port: u16) -> bool {
             })
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::routes_to;
+
+    #[test]
+    fn notices_when_another_proxy_is_in_effect() {
+        let ours = "<dictionary> {\n  HTTPEnable : 1\n  HTTPPort : 9090\n  HTTPProxy : 127.0.0.1\n  HTTPSEnable : 1\n  HTTPSPort : 9090\n  HTTPSProxy : 127.0.0.1\n}\n";
+        assert!(routes_to(ours, 9090));
+        assert!(!routes_to(ours, 8888));
+        assert!(!routes_to(&ours.replace("  HTTPSProxy : 127.0.0.1", "  HTTPSProxy : 10.0.0.1"), 9090));
+        // Only a scoped section, as when a VPN without a proxy takes over.
+        assert!(!routes_to(&ours.replace("\n  ", "\n      "), 9090));
+    }
 }

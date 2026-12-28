@@ -7,6 +7,15 @@ use tokio::sync::oneshot;
 
 const MAX_FLOWS: usize = 1000;
 const MAX_MESSAGES: usize = 1000;
+pub const DEFAULT_LIMIT_MB: u64 = 1024;
+
+/// Memory a captured request holds in bodies and messages; opened files do not count.
+fn weight(f: &Flow) -> usize {
+    if !f.origin.is_empty() {
+        return 0;
+    }
+    f.req_body.len() + f.res_body.len() + f.messages.iter().map(|m| m.text.len()).sum::<usize>()
+}
 
 #[derive(Default)]
 struct Inner {
@@ -14,6 +23,34 @@ struct Inner {
     flows: VecDeque<Arc<Flow>>,
     resumers: HashMap<u64, oneshot::Sender<Edit>>,
     next_id: u64,
+    /// Sum of `weight` over `flows`.
+    bytes: usize,
+    /// Set by the user; `None` is `DEFAULT_LIMIT_MB`.
+    limit: Option<usize>,
+}
+
+impl Inner {
+    fn limit(&self) -> usize {
+        self.limit.unwrap_or((DEFAULT_LIMIT_MB as usize) << 20)
+    }
+
+    fn remove(&mut self, i: usize) {
+        if let Some(f) = self.flows.remove(i) {
+            self.bytes -= weight(&f);
+        }
+    }
+
+    /// Drops the oldest captured requests until the rest fit; `keep` is the one being written.
+    fn trim(&mut self, keep: u64) {
+        while self.bytes > self.limit() {
+            let oldest = self
+                .flows
+                .iter()
+                .position(|f| f.id != keep && f.state != State::Paused && weight(f) > 0);
+            let Some(oldest) = oldest else { break };
+            self.remove(oldest);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -36,18 +73,25 @@ impl Store {
                 .iter()
                 .position(|f| f.origin.is_empty() && f.state != State::Paused);
             if let Some(oldest) = oldest {
-                inner.flows.remove(oldest);
+                inner.remove(oldest);
             }
         }
         let id = flow.id;
+        inner.bytes += weight(&flow);
         inner.flows.push_back(Arc::new(flow));
+        inner.trim(id);
         id
     }
 
     pub fn update(&self, id: u64, change: impl FnOnce(&mut Flow)) {
         let mut inner = self.lock();
         if let Ok(i) = inner.flows.binary_search_by_key(&id, |f| f.id) {
-            change(Arc::make_mut(&mut inner.flows[i]));
+            let flow = Arc::make_mut(&mut inner.flows[i]);
+            let before = weight(flow);
+            change(flow);
+            let after = weight(flow);
+            inner.bytes = inner.bytes - before + after;
+            inner.trim(id);
         }
     }
 
@@ -64,8 +108,10 @@ impl Store {
     }
 
     pub fn message(&self, id: u64, message: Message) {
+        let limit = self.lock().limit();
         self.update(id, |f| {
-            if f.messages.len() < MAX_MESSAGES {
+            // One busy socket must not outgrow the whole limit.
+            if f.messages.len() < MAX_MESSAGES && weight(f) < limit {
                 f.messages.push(message);
             }
         });
@@ -97,13 +143,21 @@ impl Store {
     }
 
     pub fn delete(&self, id: u64) {
-        self.lock()
-            .flows
-            .retain(|f| f.id != id || f.state == State::Paused);
+        let mut inner = self.lock();
+        inner.flows.retain(|f| f.id != id || f.state == State::Paused);
+        inner.bytes = inner.flows.iter().map(|f| weight(f)).sum();
     }
 
     pub fn clear(&self) {
-        self.lock().flows.retain(|f| f.state == State::Paused);
+        let mut inner = self.lock();
+        inner.flows.retain(|f| f.state == State::Paused);
+        inner.bytes = inner.flows.iter().map(|f| weight(f)).sum();
+    }
+
+    pub fn set_limit(&self, megabytes: u64) {
+        let mut inner = self.lock();
+        inner.limit = Some(usize::try_from(megabytes.saturating_mul(1 << 20)).unwrap_or(usize::MAX));
+        inner.trim(0);
     }
 
     /// Holds the flow until the user resumes it. A dropped connection releases it.
@@ -142,6 +196,22 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_memory_limit_drops_the_oldest_captures_only() {
+        let store = Store::default();
+        let flow = |origin: &str| Flow { res_body: vec![0; 600 << 10], origin: origin.into(), ..Flow::default() };
+        store.set_limit(1);
+        let opened = store.add(flow("a.har"));
+        let first = store.add(flow(""));
+        let second = store.add(flow(""));
+        assert_eq!(store.filter("", |f| f.id), [opened, second]);
+        assert!(store.get(first).is_none());
+        // Growth after the fact counts too.
+        let third = store.add(Flow::default());
+        store.update(third, |f| f.res_body = vec![0; 600 << 10]);
+        assert_eq!(store.filter("", |f| f.id), [opened, third]);
+    }
 
     #[test]
     fn traffic_can_be_recorded_while_a_search_runs() {

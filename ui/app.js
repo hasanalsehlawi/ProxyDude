@@ -328,7 +328,22 @@ async function loadSaved() {
   savedSessions = await invoke('saved_list').catch(() => []);
   renderSidebar();
 }
-function saveFavoriteSheet(ids) {
+function renameSavedSheet(from) {
+  const name = field('Name', from);
+  const error = el('div', { className: 'error' });
+  const rename = async () => {
+    try {
+      await invoke('saved_rename', { name: from, to: name.input.value });
+      $('sheet').close();
+      await loadSaved();
+    } catch (e) {
+      error.textContent = e.message ?? String(e);
+    }
+  };
+  name.input.onkeydown = (e) => { if (e.key === 'Enter') rename(); };
+  sheet('Rename session', name.node, error, el('div', { className: 'actions' }, button('Rename', rename, { className: 'primary' })));
+}
+function saveFavoriteSheet(ids, saved) {
   const name = field('Name', `Session ${new Date().toLocaleString().replace(/[/:,]/g, '-')}`);
   const save = async () => {
     try {
@@ -336,6 +351,7 @@ function saveFavoriteSheet(ids) {
       $('sheet').close();
       await loadSaved();
       notify('Saved to Favorites');
+      await saved?.();
     } catch (e) {
       error.textContent = e.message ?? String(e);
     }
@@ -473,6 +489,7 @@ function renderSidebar() {
           e.stopPropagation();
           openMenu(e.clientX, e.clientY, {}, [
             ['Open', async () => { await invoke('saved_open', { name }); await refresh(); notify(`Opened ${name}`); }, {}],
+            ['Rename…', () => renameSavedSheet(name), {}],
             ['Delete', async () => { await invoke('saved_delete', { name }); await loadSaved(); }, { danger: true }],
           ]);
         };
@@ -1553,9 +1570,11 @@ const CATEGORIES = [
   },
   {
     id: 'dns', title: 'DNS Overrides', key: 'dns',
-    help: 'Connect to a different IP address for a host. The Host header and certificate name stay the same.',
-    fields: [['host', 'Host', 'api.example.com'], ['address', 'IP address', '127.0.0.1']],
-    describe: (r) => `${r.host} → ${r.address}`,
+    help: 'Connect a host to a different IP address, slow its lookup, or make it fail. Failures show as a proxy error. A delay applies to new connections, and WebSockets ignore the address and delay.',
+    fields: [['host', 'Host', 'api.example.com'], ['address', 'IP address (blank keeps the real one)', '127.0.0.1', { optional: true }],
+      ['delay_ms', 'Delay (ms)', '0', { number: true, optional: true, value: 0 }]],
+    flags: [['fail', 'Fail the lookup', false]],
+    describe: (r) => `${r.host}${r.fail ? ' fails' : r.address ? ` → ${r.address}` : ''}${r.delay_ms ? `  ${r.delay_ms} ms` : ''}`,
   },
   {
     id: 'reverse', title: 'Reverse Proxy', key: 'reverse',
@@ -1580,9 +1599,13 @@ function ruleForm(category, save) {
   const headersIn = inputs.find((i) => i.name === 'headers');
   const tools = bodyIn ? editorTools(bodyIn.input, () => contentType(parseHeaders(headersIn?.input.value ?? '')), false) : null;
   if (tools) bodyIn.node.append(tools.node);
-  const flags = (category.flags ?? []).map((name) => ({ name, input: el('input', { type: 'checkbox', checked: true }) }));
+  // A flag is its name, ticked by default, or [name, label, ticked].
+  const flags = (category.flags ?? []).map((flag) => {
+    const [name, label = name, checked = true] = [flag].flat();
+    return { name, label, input: el('input', { type: 'checkbox', checked }) };
+  });
   const form = el('form', { className: 'card' }, ...inputs.map((i) => i.node),
-    ...flags.map((f) => el('label', { className: 'flag' }, f.input, f.name)),
+    ...flags.map((f) => el('label', { className: 'flag' }, f.input, f.label)),
     el('button', { className: 'primary', textContent: 'Add rule' }));
   form.tools = tools;
   form.onsubmit = (event) => {
@@ -2291,6 +2314,7 @@ function confirmClear() {
     el('p', { className: 'help', textContent: 'This removes every captured request from the list. Saved sessions and favorites are not affected. This cannot be undone.' }),
     el('div', { className: 'row' },
       button('Clean', async () => { $('sheet').close(); await clear(); }, { className: 'danger' }),
+      button('Save, then clean…', () => saveFavoriteSheet(null, clear)),
       button('Cancel', () => $('sheet').close())));
 }
 
@@ -2597,7 +2621,7 @@ function confirmImport({ rules, preferences: incoming }) {
     ...rules.mapLocal.map((r) => (r.file ? `Answers ${r.pattern} with ${r.dir ? 'the files in' : 'the file'} ${r.file}` : null)),
     ...rules.mapRemote.map((r) => `Sends ${r.pattern} to ${r.target}`),
     ...rules.reverse.map((r) => `Opens local port ${r.port} for ${r.target}`),
-    ...rules.dns.map((r) => `Resolves ${r.host} to ${r.address}`),
+    ...rules.dns.filter((r) => r.address).map((r) => `Resolves ${r.host} to ${r.address}`),
     ...rules.scripts.map((r) => `Runs a script on ${r.pattern}`),
     rules.upstream ? `Sends all traffic through the proxy ${rules.upstream}` : null,
     rules.socksPort ? `Opens a SOCKS5 server on local port ${rules.socksPort}` : null,
@@ -2633,6 +2657,7 @@ async function applyImport(rules, incoming) {
 async function settings() {
   const { port, systemProxy, lan } = await invoke('status');
   const keepHistory = await invoke('get_keep_history');
+  const memoryLimit = await invoke('get_memory_limit');
   const version = await invoke('app_version');
   const githubButton = button('', () => invoke('open_repo'), { className: 'tool icon', title: 'ProxyDude on GitHub', ariaLabel: 'ProxyDude on GitHub' });
   githubButton.append(icon('github'));
@@ -2660,6 +2685,14 @@ async function settings() {
     })()),
     row('Keep traffic after restart', 'Save captured requests to this Mac (readable only by you) and load them next time. Off by default, since they can contain tokens and passwords.',
       switchFor(keepHistory, (on) => invoke('set_keep_history', { on }))),
+    row('Memory limit', 'How much captured body data to hold before the oldest requests are dropped. At most 1,000 requests are kept either way.', (() => {
+      const sizes = [256, 512, 1024, 2048, 4096, 8192];
+      if (!sizes.includes(memoryLimit)) sizes.push(memoryLimit);
+      const select = el('select', {}, ...sizes.sort((a, b) => a - b).map((mb) => el('option', { value: mb, textContent: mb < 1024 ? `${mb} MB` : `${mb / 1024} GB` })));
+      select.value = memoryLimit;
+      select.onchange = run(async () => { await invoke('set_memory_limit', { megabytes: Number(select.value) }); await refresh(); });
+      return select;
+    })()),
     el('h3', { textContent: 'Appearance' }),
     row('Font', 'IDE uses a monospace code font; System uses the macOS interface font.', (() => {
       const select = el('select', {}, el('option', { value: 'ide', textContent: 'IDE (monospace)' }), el('option', { value: 'system', textContent: 'System' }));
@@ -2860,6 +2893,7 @@ async function indicators() {
   const stops = live('breakpoints', rules.breakpoints);
   const sys = { on: ['System proxy on', 'green', 'ProxyDude is the system proxy'],
     overridden: ['System proxy overridden', 'orange', 'Another app or setting changed the system proxy. Click to set it again.'],
+    bypassed: ['Proxy bypassed (VPN?)', 'orange', 'The active connection is not using ProxyDude, usually because of a VPN. Click for details.'],
     off: ['System proxy off', 'off', 'Click to open Settings'] }[state] ?? ['System proxy off', 'off', ''];
   $('indicators').replaceChildren(
     ...(newVersion ? [chip(`Update ${newVersion} available`, 'blue', 'See the new version', checkUpdates)] : []),
@@ -2868,6 +2902,10 @@ async function indicators() {
         await invoke('set_system_proxy', { on: true });
         await showStatus();
         return indicators();
+      }
+      if (state === 'bypassed') {
+        return sheet('Traffic is bypassing ProxyDude',
+          el('p', { className: 'help', textContent: 'ProxyDude is set as the system proxy, but macOS is not using it for the active connection. This usually means a VPN applies its own settings, so some or all requests are not captured. Disconnect the VPN, or set its HTTP and HTTPS proxy to 127.0.0.1 and the ProxyDude port if it has that option.' }));
       }
       return settings();
     }),
