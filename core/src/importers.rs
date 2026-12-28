@@ -4,7 +4,7 @@
 //! * Charles `.chlz`: ZIP of `<n>-meta.json` plus optional `<n>-req.*` and `<n>-res.*` bodies.
 //! * Charles `.chlsj`: a JSON array of transactions.
 //! * Proxyman `.proxymanlogv2`: ZIP of `request_<n>` JSON files with base64 bodies.
-use crate::flow::{Flow, Headers, State};
+use crate::flow::{Flow, Headers, State, inflate};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde_json::Value;
 use std::io::{Cursor, Read};
@@ -97,6 +97,12 @@ fn url_of(scheme: &str, host: &str, port: Option<u64>, path: &str) -> String {
 }
 
 pub(crate) fn finish(mut f: Flow, req: Vec<u8>, res: Vec<u8>) -> Flow {
+    // Other tools may store a body already decompressed; its header would then be wrong.
+    for (headers, body) in [(&mut f.req_headers, &req), (&mut f.res_headers, &res)] {
+        if matches!(inflate(body, headers), (out, false) if out.is_empty()) {
+            headers.retain(|(name, _)| !name.eq_ignore_ascii_case("content-encoding"));
+        }
+    }
     f.set_req_body(req);
     f.size = res.len();
     f.set_res_body(res);
@@ -268,6 +274,7 @@ fn charles_json(list: &Value) -> Result<Vec<Flow>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::flow::{decode_body, decode_bytes};
     use std::io::Write;
     use zip::{ZipWriter, write::SimpleFileOptions};
 
@@ -315,6 +322,19 @@ mod tests {
         let f = &flows[0];
         assert_eq!((f.url.as_str(), f.status, f.req_headers.len()), ("https://api.dev/v1?a=b", Some(404), 1));
         assert_eq!((f.req_body.as_slice(), f.res_body.as_slice()), (&b"hi"[..], &b"no"[..]));
+    }
+
+    #[test]
+    fn reads_bodies_stored_decompressed() {
+        let gzip = vec![("Content-Encoding".to_string(), "gzip".to_string())];
+        for body in [&br#"{"a":1}"#[..], &b"\x89PNG\xff"[..]] {
+            let flow = Flow { res_headers: gzip.clone(), ..Flow::default() };
+            let flow = finish(flow, vec![], body.to_vec());
+            assert!(flow.res_headers.is_empty());
+            assert_eq!(decode_bytes(&flow.res_body, &flow.res_headers).as_deref(), Some(body));
+        }
+        // Saved earlier with the wrong header: still readable.
+        assert_eq!(decode_body(br#"{"a":1}"#, &gzip).as_deref(), Some(r#"{"a":1}"#));
     }
 
     #[test]

@@ -421,7 +421,8 @@ impl Engine {
         };
         value["reqBytes"] = json!(sample(&f.req_body, &f.req_headers));
         value["resBytes"] = json!(sample(&f.res_body, &f.res_headers));
-        value["resTruncated"] = json!(f.res_body.len() >= flow::BODY_LIMIT && f.size > f.res_body.len());
+        value["resTruncated"] = json!(f.res_body.len() >= flow::BODY_LIMIT && f.size > f.res_body.len()
+            || flow::cut_short(&f.res_body, &f.res_headers));
         value["reqPreview"] = json!(preview(&f.req_body, &f.req_headers));
         value["resPreview"] = json!(preview(&f.res_body, &f.res_headers));
         value["reqProto"] = json!(proto(&f.req_body, &f.req_headers));

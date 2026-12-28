@@ -736,3 +736,52 @@ async fn settings_file_round_trips_and_a_bad_one_changes_nothing() {
     assert_eq!(engine.rules().block, ["*ads*"]);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shows_live_gzip_json() {
+    use flate2::{Compression, write::GzEncoder};
+    use std::io::Write;
+
+    let json = format!(
+        "[{}0]",
+        (0..20_000).map(|i| format!("{{\"id\":{i},\"name\":\"müller {i}\"}},")).collect::<String>()
+    );
+    let mut gzip = GzEncoder::new(Vec::new(), Compression::default());
+    gzip.write_all(json.as_bytes()).unwrap();
+    let gzip = gzip.finish().unwrap();
+    // `/cut` closes the connection halfway through the body.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0; 2048];
+            let read = stream.read(&mut request).await.unwrap();
+            let cut = String::from_utf8_lossy(&request[..read]).contains("/cut");
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                gzip.len()
+            );
+            stream.write_all(head.as_bytes()).await.unwrap();
+            let end = if cut { gzip.len() / 2 } else { gzip.len() };
+            stream.write_all(&gzip[..end]).await.unwrap();
+        }
+    });
+    let dir = std::env::temp_dir().join(format!("proxydude-gzip-{}", std::process::id()));
+    let engine = Engine::start(&dir, 0, vec![]).await.unwrap();
+
+    for path in ["whole", "cut"] {
+        let mut stream = TcpStream::connect(("127.0.0.1", engine.port())).await.unwrap();
+        let request = format!(
+            "GET http://127.0.0.1:{port}/{path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let _ = stream.read_to_end(&mut Vec::new()).await;
+        let flow = wait_for(&engine, &format!("/{path}"), 1).await;
+        let body = flow["resBody"].as_str().unwrap_or_else(|| panic!("{path} is binary: {flow}"));
+        assert!(json.starts_with(body), "{path}");
+        assert_eq!(body.len() == json.len(), path == "whole", "{path}: {}", body.len());
+        assert_eq!(flow["resTruncated"], path == "cut", "{path}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

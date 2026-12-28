@@ -158,24 +158,51 @@ pub fn decode_body(body: &[u8], headers: &Headers) -> Option<String> {
     String::from_utf8(decode_bytes(body, headers)?).ok()
 }
 
-/// Body with its content encoding removed.
+/// Body with its content encoding removed. Text that is not really encoded, despite
+/// the header (some servers and other tools' logs do this), is returned as it is.
+/// A compressed body that was cut off gives the part that can be read.
 pub fn decode_bytes(body: &[u8], headers: &Headers) -> Option<Vec<u8>> {
+    let (mut out, whole) = inflate(body, headers);
+    if whole {
+        return Some(out);
+    }
+    if std::str::from_utf8(body).is_ok() {
+        return Some(body.to_vec());
+    }
+    // Drop a character that the cut split in two.
+    if let Err(e) = std::str::from_utf8(&out)
+        && e.error_len().is_none()
+    {
+        let end = e.valid_up_to();
+        out = out[..end].to_vec();
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Whether only the start of a compressed body could be read.
+pub fn cut_short(body: &[u8], headers: &Headers) -> bool {
+    let (out, whole) = inflate(body, headers);
+    !whole && !out.is_empty() && std::str::from_utf8(body).is_err()
+}
+
+/// Decompresses as the headers say: what came out, and whether that is all of it.
+pub(crate) fn inflate(body: &[u8], headers: &Headers) -> (Vec<u8>, bool) {
+    let mut out = Vec::new();
     if body.is_empty() {
-        return Some(Vec::new());
+        return (out, true);
     }
     let reader: Box<dyn Read + '_> = match header(headers, "content-encoding") {
         Some("gzip") => Box::new(flate2::read::GzDecoder::new(body)),
         Some("deflate") => Box::new(flate2::read::ZlibDecoder::new(body)),
         Some("br") => Box::new(brotli::Decompressor::new(body, 4096)),
-        Some("zstd") => Box::new(zstd::stream::read::Decoder::new(body).ok()?),
+        Some("zstd") => match zstd::stream::read::Decoder::new(body) {
+            Ok(decoder) => Box::new(decoder),
+            Err(_) => return (out, false),
+        },
         _ => Box::new(body),
     };
-    let mut out = Vec::new();
-    reader
-        .take(BODY_LIMIT as u64 * 4)
-        .read_to_end(&mut out)
-        .ok()?;
-    Some(out)
+    let whole = reader.take(BODY_LIMIT as u64 * 4).read_to_end(&mut out).is_ok();
+    (out, whole)
 }
 
 #[cfg(test)]
