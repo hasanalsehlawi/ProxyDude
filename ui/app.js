@@ -2603,8 +2603,11 @@ async function applyImport(rules, incoming) {
   try {
     writePreferences(incoming);
   } catch (err) {
-    await invoke('set_rules', { rules: previous.rules });
-    writePreferences(previous.preferences);
+    try {
+      await invoke('set_rules', { rules: previous.rules });
+    } finally {
+      writePreferences(previous.preferences); // restored even if the rules could not be
+    }
     throw err;
   }
   sessionStorage.setItem('imported', '1');

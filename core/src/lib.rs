@@ -552,7 +552,10 @@ impl Engine {
         self.validate(&rules)?;
         self.listen(&rules)?;
         let bytes = serde_json::to_vec_pretty(&rules).map_err(|e| e.to_string())?;
-        write_private(&self.dir.join("rules.json"), &bytes).map_err(|e| e.to_string())?;
+        if let Err(e) = write_private(&self.dir.join("rules.json"), &bytes) {
+            let _ = self.listen(&self.rules()); // back to the ports of the rules still in force
+            return Err(e.to_string());
+        }
         *self.shared.rules.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(rules);
         Ok(())
     }

@@ -724,4 +724,15 @@ async fn settings_file_round_trips_and_a_bad_one_changes_nothing() {
     }
     assert_eq!(fs::read(dir.join("rules.json")).unwrap(), saved);
     assert_eq!(engine.rules().block, ["*ads*"]);
+
+    // A failed write must also close the ports the new rules opened.
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    fs::remove_file(dir.join("rules.json")).unwrap();
+    fs::create_dir(dir.join("rules.json")).unwrap();
+    let reverse = vec![Reverse { port, target: "http://127.0.0.1:1".into() }];
+    assert!(engine.set_rules(Rules { reverse, ..Rules::default() }).is_err());
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+    assert_eq!(engine.rules().block, ["*ads*"]);
+    fs::remove_dir_all(dir).unwrap();
 }
