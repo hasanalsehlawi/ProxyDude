@@ -7,7 +7,7 @@ use proxydude_core::{
     settings::Settings,
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 use tauri::{
     AppHandle, Manager, RunEvent, State,
     menu::{CheckMenuItem, CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder},
@@ -333,10 +333,37 @@ async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
 #[tauri::command]
 async fn install_update(app: AppHandle) -> Result<(), String> {
     use tauri_plugin_updater::UpdaterExt;
+    // Read before the update replaces the app on disk.
+    let bundle = std::env::current_exe().ok().and_then(|exe| exe.ancestors().nth(3).map(Path::to_path_buf));
+    let bundle = bundle.filter(|path| path.extension().is_some_and(|ext| ext == "app"));
     let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
     let Some(update) = update else { return Err("Already up to date".into()) };
     update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
-    app.restart()
+    // `app.restart()` opens the new copy while this one still holds the pinned Dock icon.
+    match bundle.filter(|path| relaunch_after_exit(path).is_ok()) {
+        Some(_) => {
+            app.exit(0);
+            Ok(())
+        }
+        None => app.restart(),
+    }
+}
+
+/// Opens the app once this process has gone, or after 30 seconds if it is slow to quit.
+fn relaunch_after_exit(bundle: &Path) -> std::io::Result<()> {
+    use std::{os::unix::process::CommandExt, process::{Command, Stdio}};
+    const SCRIPT: &str = r#"n=0
+while kill -0 "$1" 2>/dev/null && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done
+exec /usr/bin/open -n "$2""#;
+    Command::new("/bin/sh")
+        .args(["-c", SCRIPT, "sh", &std::process::id().to_string()])
+        .arg(bundle)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map(drop)
 }
 
 #[tauri::command]
