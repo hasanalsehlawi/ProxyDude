@@ -1011,7 +1011,8 @@ function branch(head, build, open) {
   };
   head.classList.add('thead');
   head.prepend(el('i', { className: 'caret' }));
-  head.onclick = () => set(!wrap.classList.contains('open'));
+  // Dragging to select text must not fold the node.
+  head.onclick = () => window.getSelection().isCollapsed && set(!wrap.classList.contains('open'));
   wrap.append(head, kids);
   set(open);
   return wrap;
@@ -1191,7 +1192,7 @@ function bodyView(body, headers = [], truncated = false, bytes = null) {
       notice.textContent = `Cannot show this body as ${wanted}.`;
       view = body === null ? makeView('Hex', body, ctype, bytes) : makeView('Text', body, ctype, bytes);
     } else if (truncated) {
-      notice.textContent = 'This body was larger than the 16 MB capture limit and was cut, so it may be incomplete.';
+      notice.textContent = 'This body is incomplete: it was cut off in transfer or is over the 16 MB capture limit.';
     } else if (state.type === 'Auto' && body && body.length >= FORMAT_LIMIT) {
       notice.textContent = 'This body is too large to format (over 12 MB), so it is shown as plain text.';
     }
@@ -2222,9 +2223,18 @@ $('flows').addEventListener('contextmenu', run(async (event) => {
   const rules = await invoke('get_rules');
   openMenu(clientX, clientY, { ids: [...picked] }, multiMenu(cell, rules));
 }));
+let pointed = null;
+document.addEventListener('mousedown', (event) => { if (!menu?.contains(event.target)) pointed = event.target; }, true);
 // Keep the native menu where people copy text or edit fields.
+// WebKit takes seconds to build that menu for a large selection, so those get a plain Copy menu.
+const NATIVE_MENU_LIMIT = 50_000;
 document.addEventListener('contextmenu', (event) => {
-  if (!event.target.closest('input, textarea, .content, pre, dialog')) event.preventDefault();
+  if (!event.target.closest('input, textarea, .content, pre, dialog')) return event.preventDefault();
+  if (event.target.closest('input, textarea, dialog')) return;
+  const text = window.getSelection().toString();
+  if (text.length <= NATIVE_MENU_LIMIT) return;
+  event.preventDefault();
+  openMenu(event.clientX, event.clientY, {}, [['Copy', () => copy(text, 'selection'), { icon: 'copy', shortcut: '⌘C' }]]);
 });
 document.addEventListener('mousedown', (event) => {
   if (menu && !menu.contains(event.target) && !subMenu?.contains(event.target)) closeMenu();
@@ -2374,7 +2384,13 @@ document.onkeydown = run(async (e) => {
     e.preventDefault();
     return deleteChosen();
   }
-  if (e.metaKey && e.key === 'a' && !e.target.closest('input, textarea, .content, pre')) {
+  // Text that is not being edited has no focus, so go by where the mouse was last used.
+  const area = pointed?.isConnected && (pointed.closest('.bodybox') ?? pointed.closest('.content'));
+  if (e.metaKey && e.key === 'a' && !typing && area) {
+    e.preventDefault();
+    return window.getSelection().selectAllChildren(area);
+  }
+  if (e.metaKey && e.key === 'a' && !typing) {
     e.preventDefault();
     picked = new Set(visible().map((f) => f.id));
     return paint();
@@ -2833,6 +2849,7 @@ buildHead();
 
 /* Status indicators */
 
+let newVersion = null;
 async function indicators() {
   const [rules, state] = await Promise.all([invoke('get_rules'), invoke('system_proxy_state')]);
   const chip = (text, tone, title, onclick) =>
@@ -2845,6 +2862,7 @@ async function indicators() {
     overridden: ['System proxy overridden', 'orange', 'Another app or setting changed the system proxy. Click to set it again.'],
     off: ['System proxy off', 'off', 'Click to open Settings'] }[state] ?? ['System proxy off', 'off', ''];
   $('indicators').replaceChildren(
+    ...(newVersion ? [chip(`Update ${newVersion} available`, 'blue', 'See the new version', checkUpdates)] : []),
     chip(...sys, async () => {
       if (state === 'overridden') {
         await invoke('set_system_proxy', { on: true });
@@ -2864,6 +2882,14 @@ async function indicators() {
       }));
 }
 run(indicators)();
+// Looks for a new version once, in the background. Nothing is installed, and being
+// offline or up to date says nothing.
+invoke('check_update').then((next) => {
+  if (!next) return;
+  newVersion = next;
+  notify(`ProxyDude ${next} is available`);
+  return run(indicators)();
+}, () => {});
 setInterval(run(indicators), 4000);
 setInterval(run(showStatus), 4000); // picks up a new Wi-Fi address
 
