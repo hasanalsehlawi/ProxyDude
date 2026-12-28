@@ -273,6 +273,11 @@ async fn proxy_end_to_end() {
         engine.import(&path).unwrap();
         assert_eq!(engine.list("/sent hi").len(), 1, "{name}");
     }
+
+    // A repeat from an opened file is listed with that file.
+    let imported = engine.list("/sent hi")[0]["id"].as_u64().unwrap();
+    let repeated = engine.repeat(imported).await.unwrap();
+    assert_eq!(engine.detail(repeated).unwrap()["origin"], "s.proxydude");
     fs::remove_dir_all(dir).unwrap();
 }
 

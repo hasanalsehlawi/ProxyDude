@@ -840,8 +840,32 @@ function codeView(f) {
 const MARK = '\u0001';
 function parseJson(text) {
   JSON.parse(text); // the text itself must be valid
-  return JSON.parse(text.replace(/("(?:\\.|[^"\\])*")|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
-    (token, string) => (string || String(Number(token)) === token ? token : `"\\u0001${token}"`)));
+  return JSON.parse(mapTokens(text, (token) => (token[0] === '"' || String(Number(token)) === token ? token : `"\\u0001${token}"`)));
+}
+/**
+ * Rewrites every string and number in valid JSON. Strings are skipped by hand: a regex
+ * that matches a whole string silently gives up on large ones in WebKit.
+ */
+function mapTokens(json, map) {
+  const start = /"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+  let out = '';
+  let last = 0;
+  for (let m = start.exec(json); m; m = start.exec(json)) {
+    let token = m[0];
+    if (token === '"') {
+      let end = m.index;
+      let slashes;
+      do {
+        end = json.indexOf('"', end + 1);
+        for (slashes = 0; json[end - 1 - slashes] === '\\'; slashes++);
+      } while (slashes % 2);
+      token = json.slice(m.index, end + 1);
+      start.lastIndex = end + 1;
+    }
+    out += json.slice(last, m.index) + map(token, start.lastIndex);
+    last = start.lastIndex;
+  }
+  return out + json.slice(last);
 }
 const toJson = (value, indent) => JSON.stringify(value, null, indent)?.replace(/"\\u0001([-+.\deE]+)"/g, '$1');
 const exactNumber = (v) => typeof v === 'string' && v.startsWith(MARK);
@@ -900,15 +924,18 @@ const pairs = (list) =>
 /** JSON with syntax colouring, built from text nodes only. */
 function highlight(json) {
   const pre = el('pre');
-  const token = /("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+  const word = /\b(true|false|null)\b/g;
+  // Text between strings and numbers holds only punctuation and literals.
+  const plain = (text) => text.split(word).forEach((part, i) => pre.append(i % 2 ? el('span', { className: 'literal', textContent: part }) : part));
   let last = 0;
-  for (const m of json.matchAll(token)) {
-    const className = m[1] ? (m[2] ? 'key' : 'string') : m[3] ? 'literal' : 'number';
-    const text = m[1] ?? m[0];
-    pre.append(json.slice(last, m.index), el('span', { className, textContent: text }));
-    last = m.index + text.length;
-  }
-  pre.append(json.slice(last));
+  mapTokens(json, (token, end) => {
+    const className = token[0] !== '"' ? 'number' : /^\s*:/.test(json.slice(end, end + 8)) ? 'key' : 'string';
+    plain(json.slice(last, end - token.length));
+    pre.append(el('span', { className, textContent: token }));
+    last = end;
+    return '';
+  });
+  plain(json.slice(last));
   return pre;
 }
 
@@ -949,7 +976,7 @@ const contentType = (headers) => (headers.find(([k]) => k.toLowerCase() === 'con
 
 const NODE_LIMIT = 5000;
 const FORMAT_LIMIT = 12_000_000;
-const HIGHLIGHT_LIMIT = 300_000;
+const HIGHLIGHT_LIMIT = 2_000_000;
 const PAGE = 200;
 const countNodes = (v) => (v && typeof v === 'object' ? 1 + Object.values(v).reduce((n, c) => n + countNodes(c), 0) : 1);
 
@@ -1133,7 +1160,12 @@ function bodyView(body, headers = [], truncated = false, bytes = null) {
     localStorage.setItem('bodyMode', state.tree ? 'tree' : 'pretty');
     draw();
   });
-  const expand = button('Expand all', () => { state.mode = 'all'; draw(); });
+  const expand = button('Expand all', () => {
+    state.mode = 'all';
+    draw();
+    const data = makeView(state.type === 'Auto' ? auto : state.type, body, ctype, bytes)?.data;
+    if (data && !data.nodeType && countNodes(data) > NODE_LIMIT) notify('Too large to expand all at once. Use Pretty to see the whole body.');
+  });
   const collapse = button('Collapse all', () => { state.mode = 'none'; draw(); });
   const search = el('input', { type: 'search', placeholder: 'Search', spellcheck: false, className: 'treesearch' });
   search.oninput = () => {
@@ -2217,7 +2249,9 @@ let wizardTimer = null;
 
 async function showStatus() {
   const { port, systemProxy, lan, lanRemembered } = await invoke('status');
-  lanAddress = lan ? `${lan}:${port}` : '';
+  const next = lan ? `${lan}:${port}` : '';
+  if (lanAddress && next && next !== lanAddress) notify(`Your IP address changed. Devices must now use ${next}`);
+  lanAddress = next;
   $('address').querySelector('code').textContent = lan ? lanAddress : `127.0.0.1:${port}`;
   proxyInfo = { ip: lan || '127.0.0.1', port, lan: Boolean(lan) };
   return { lan, lanRemembered };
@@ -2757,6 +2791,7 @@ async function indicators() {
 }
 run(indicators)();
 setInterval(run(indicators), 4000);
+setInterval(run(showStatus), 4000); // picks up a new Wi-Fi address
 
 /* Theme */
 

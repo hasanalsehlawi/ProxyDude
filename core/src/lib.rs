@@ -186,6 +186,13 @@ fn preview(body: &[u8], headers: &Headers) -> Option<String> {
     Some(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 
+/// The address of the interface that reaches the network. Connecting a UDP socket sends nothing.
+fn outbound_ip() -> Option<IpAddr> {
+    let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    Some(socket.local_addr().ok()?.ip()).filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
+}
+
 fn summary(f: &Flow) -> Value {
     json!({ "id": f.id, "time": f.time, "method": f.method, "url": f.url, "status": f.status,
             "size": f.size, "duration": f.duration, "state": f.state, "messages": f.messages.len(), "app": f.app, "color": f.color,
@@ -289,14 +296,34 @@ impl Engine {
         if lan.is_some() {
             return Ok(());
         }
-        // Connecting a UDP socket sends nothing; it only picks the outgoing interface.
-        let ip = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
-            .and_then(|s| s.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).and_then(|_| s.local_addr()))
-            .map(|a| a.ip())
-            .map_err(|_| "no network connection found".to_string())?;
-        if ip.is_loopback() || ip.is_unspecified() {
-            return Err("no network connection found".into());
+        let ip = outbound_ip().ok_or("no network connection found")?;
+        let stop = self.listen_lan(ip)?;
+        let _ = fs::write(&marker, b"");
+        *lan = Some(stop);
+        *self.shared.lan_ip.write().unwrap_or_else(|e| e.into_inner()) = Some(ip);
+        Ok(())
+    }
+
+    /// Moves Wi-Fi access to the Mac's new address after the network changes. Only private
+    /// (home or office) addresses are followed, so a change never exposes the proxy publicly.
+    /// On failure the old address stays and the next call tries again.
+    pub async fn follow_lan(&self) {
+        let mut lan = self.lan.lock().unwrap_or_else(|e| e.into_inner());
+        if lan.is_none() {
+            return;
         }
+        let Some(ip) = outbound_ip().filter(|ip| Some(*ip) != self.lan()) else { return };
+        if !matches!(ip, IpAddr::V4(v4) if v4.is_private() || v4.is_link_local()) {
+            return;
+        }
+        if let Ok(stop) = self.listen_lan(ip) {
+            *lan = Some(stop); // dropping the old sender closes the old listener
+            *self.shared.lan_ip.write().unwrap_or_else(|e| e.into_inner()) = Some(ip);
+        }
+    }
+
+    /// Serves the proxy on a LAN address until the returned sender is dropped.
+    fn listen_lan(&self, ip: IpAddr) -> Result<tokio::sync::oneshot::Sender<()>, String> {
         let listener = std::net::TcpListener::bind((ip, self.port()))
             .and_then(|l| l.set_nonblocking(true).map(|_| l))
             .and_then(TcpListener::from_std)
@@ -307,10 +334,7 @@ impl Engine {
             let _ = stopped.await;
         })
         .map_err(|e| e.to_string())?;
-        let _ = fs::write(&marker, b"");
-        *lan = Some(stop);
-        *self.shared.lan_ip.write().unwrap_or_else(|e| e.into_inner()) = Some(ip);
-        Ok(())
+        Ok(stop)
     }
 
     /// The setup page address as a QR code (SVG), for a phone camera.
@@ -590,11 +614,12 @@ impl Engine {
         Ok(f.req_body)
     }
 
-    /// A request sent from an existing one stays under the same device and is marked "Repeated".
+    /// A request sent from an existing one stays under the same device and opened file, marked "Repeated".
     pub fn inherit(&self, new: u64, from: u64) {
-        let Some(app) = self.shared.store.get(from).map(|f| f.app) else { return };
+        let Some((app, origin)) = self.shared.store.get(from).map(|f| (f.app, f.origin)) else { return };
         self.shared.store.update(new, |f| {
             f.app = app;
+            f.origin = origin;
             f.edits.push("Repeated".into());
         });
     }
@@ -779,5 +804,29 @@ impl Engine {
             .success()
             .then_some(())
             .ok_or_else(|| "the certificate was not trusted".into())
+    }
+}
+
+#[cfg(test)]
+mod lan_tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn wifi_access_follows_a_new_address() {
+        // Needs a private network address; there is nothing to check without one.
+        let Some(ip @ IpAddr::V4(v4)) = outbound_ip() else { return };
+        if !v4.is_private() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("proxydude-lan-{}", std::process::id()));
+        let engine = Engine::start(&dir, 0, vec![]).await.unwrap();
+        // As if Wi-Fi access was turned on while the Mac had another address.
+        let (stop, _old) = tokio::sync::oneshot::channel();
+        *engine.lan.lock().unwrap() = Some(stop);
+        *engine.shared.lan_ip.write().unwrap() = Some("10.255.255.1".parse().unwrap());
+        engine.follow_lan().await;
+        assert_eq!(engine.lan(), Some(ip));
+        std::net::TcpStream::connect((ip, engine.port())).unwrap();
+        fs::remove_dir_all(dir).unwrap();
     }
 }
