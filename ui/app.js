@@ -2567,7 +2567,7 @@ const inSheet = (title, action) => async () => {
   }
 };
 const exportSettings = inSheet('Could not export settings', async () => {
-  if (await invoke('export_settings', { preferences: preferences() })) notify('Settings exported');
+  if (await invoke('export_settings', { preferences: preferences() })) notify('Settings exported. The file includes any tokens in your rules.');
 });
 const importSettings = inSheet('Could not import settings', async () => {
   const file = await invoke('open_settings');
@@ -2603,8 +2603,8 @@ async function applyImport(rules, incoming) {
   try {
     writePreferences(incoming);
   } catch (err) {
-    writePreferences(previous.preferences);
     await invoke('set_rules', { rules: previous.rules });
+    writePreferences(previous.preferences);
     throw err;
   }
   sessionStorage.setItem('imported', '1');
