@@ -200,12 +200,13 @@ pub struct Breakpoint {
 }
 
 impl Rules {
-    /// Whether a feature is switched on.
+    /// The first switched-on DNS rule matching `host`.
     pub fn dns_rule(&self, host: &str) -> Option<&Dns> {
         let host = host.trim_start_matches('[').trim_end_matches(']');
         self.dns.iter().filter(|_| self.active("dns")).find(|d| matches(&d.host, host))
     }
 
+    /// Whether a feature is switched on.
     pub fn active(&self, feature: &str) -> bool {
         !self.off.iter().any(|f| f == feature)
     }
