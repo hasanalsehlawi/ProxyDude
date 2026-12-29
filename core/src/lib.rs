@@ -781,7 +781,8 @@ impl Engine {
             _ => importers::parse(&bytes)?,
         };
         if flows.is_empty() {
-            return Err("No requests were found in this file.".into());
+            let kind = if bytes.starts_with(b"PK") { "archive" } else if bytes.starts_with(b"{") { "JSON object" } else { "other" };
+            return Err(format!("No requests were found in this file ({} bytes, {kind}).", bytes.len()));
         }
         if flows.len() > MAX_IMPORT {
             return Err(format!("This file has {} requests; up to {MAX_IMPORT} can be opened.", flows.len()));

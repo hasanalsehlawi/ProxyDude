@@ -55,7 +55,7 @@ fn archive(bytes: &[u8]) -> Result<Vec<Flow>, String> {
         files.push((name, data));
     }
     if files.iter().any(|(n, _)| n.starts_with("request_")) {
-        Ok(proxyman(&files))
+        proxyman(&files)
     } else if files.iter().any(|(n, _)| n.ends_with("-meta.json")) {
         Ok(chlz(&files))
     } else {
@@ -126,14 +126,30 @@ fn base64_of(v: &Value) -> Vec<u8> {
     BASE64.decode(format!("{s}{}", &"===="[..(4 - s.len() % 4) % 4])).unwrap_or_default()
 }
 
-fn proxyman(files: &[(String, Vec<u8>)]) -> Vec<Flow> {
+/// Why no entry was usable: counts and JSON error positions only, never captured values.
+fn rejected(files: &[(String, Vec<u8>)]) -> String {
+    let mut reasons = vec![format!("{} files in the archive", files.len())];
+    for (i, (name, data)) in files.iter().filter(|(n, _)| n.starts_with("request_")).take(5).enumerate() {
+        let index = name.split('_').nth(1).is_some_and(|n| n.trim().parse::<u64>().is_ok());
+        let reason = match serde_json::from_slice::<Value>(data) {
+            _ if !index => "its name has no number".to_string(),
+            Err(e) => format!("invalid JSON ({:?}, line {}, column {})", e.classify(), e.line(), e.column()),
+            Ok(v) if !v["request"].is_object() => "no \"request\" object".to_string(),
+            Ok(_) => "usable".to_string(),
+        };
+        reasons.push(format!("entry {}: {} bytes, {reason}", i + 1, data.len()));
+    }
+    reasons.join("; ")
+}
+
+fn proxyman(files: &[(String, Vec<u8>)]) -> Result<Vec<Flow>, String> {
     let mut entries: Vec<(u64, &Vec<u8>)> = files
         .iter()
         // `request_<index>` or, in newer versions, `request_<index>_<id>`.
         .filter_map(|(n, d)| Some((n.strip_prefix("request_")?.split('_').next()?.trim().parse().ok()?, d)))
         .collect();
     entries.sort_by_key(|(n, _)| *n);
-    entries
+    let flows: Vec<Flow> = entries
         .into_iter()
         .filter_map(|(_, data)| serde_json::from_slice::<Value>(data).ok())
         .filter(|e| e["request"].is_object())
@@ -156,7 +172,11 @@ fn proxyman(files: &[(String, Vec<u8>)]) -> Vec<Flow> {
             }
             finish(f, base64_of(&req["bodyData"]), base64_of(&res["bodyData"]))
         })
-        .collect()
+        .collect();
+    if flows.is_empty() {
+        return Err(format!("No requests were found in this file ({}).", rejected(files)));
+    }
+    Ok(flows)
 }
 
 // ---- Charles ----
@@ -335,6 +355,14 @@ mod tests {
         }
         // Saved earlier with the wrong header: still readable.
         assert_eq!(decode_body(br#"{"a":1}"#, &gzip).as_deref(), Some(r#"{"a":1}"#));
+    }
+
+    #[test]
+    fn says_why_proxyman_entries_were_skipped() {
+        let bytes = zip_of(&[("request_0_1", b"{secret"), ("request_1_2", br#"{"a":"secret"}"#)]);
+        let error = parse(&bytes).err().unwrap();
+        assert!(error.contains("invalid JSON") && error.contains("no \"request\" object"));
+        assert!(!error.contains("secret"));
     }
 
     #[test]
