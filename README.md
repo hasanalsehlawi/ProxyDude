@@ -75,7 +75,7 @@ The CA and its key are in `~/Library/Application Support/dev.proxydude.app`. Any
 - Status bar indicators (system proxy on/overridden, Map Local, Map Remote, breakpoints, caching with a disable-cache switch), Favorites (requests and domains), IDE monospace font with a System option in Settings
 - Wi-Fi access switch (off by default, resets on quit): lets a phone use the proxy; devices get a setup page at the proxy address with the CA, are named by IP, and cannot reach loopback services through it
 - Composer, repeat, diff, copy as cURL, fetch or Python
-- JavaScript scripting, network conditions, DNS overrides
+- JavaScript scripting, network conditions, DNS overrides, delays and failures
 - Reverse proxy, upstream HTTP or SOCKS5 proxy, local SOCKS5 server
 - GraphQL and schema-less Protobuf/gRPC views
 - Export and import settings (rules and interface preferences) to one file, to back them up or move to another Mac
@@ -106,7 +106,7 @@ Scripts have no file or network access, and are stopped after 2 seconds. `body` 
 - WebSocket connections and `ws://` upstreams ignore the upstream proxy and DNS overrides.
 - SOCKS clients are inspected only for HTTPS hosts in the SSL proxying list and for plain `GET` traffic on them.
 
-Bodies are kept up to 16 MB, and traffic is held in memory until saved. Saved sessions and HAR files contain headers and bodies, including any credentials in them.
+Bodies are kept up to 16 MB, and traffic is held in memory until saved, up to a limit you set in Settings (1 GB by default); the oldest requests are dropped first. Saved sessions and HAR files contain headers and bodies, including any credentials in them.
 
 ## Development
 

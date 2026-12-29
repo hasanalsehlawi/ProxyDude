@@ -146,6 +146,26 @@ fn saved_delete(app: AppHandle, name: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn saved_rename(app: AppHandle, name: String, to: String) -> Result<(), String> {
+    let (from, target) = (saved_file(&app, &name)?, saved_file(&app, &to)?);
+    // The disk ignores case, so a change of capitals finds its own file.
+    if target.exists() && name.to_lowercase() != to.trim().to_lowercase() {
+        return Err("a session with that name already exists".into());
+    }
+    std::fs::rename(from, target).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_memory_limit(core: Core) -> u64 {
+    core.memory_limit()
+}
+
+#[tauri::command]
+fn set_memory_limit(core: Core, megabytes: u64) -> Result<(), String> {
+    core.set_memory_limit(megabytes)
+}
+
+#[tauri::command]
 fn get_keep_history(core: Core) -> bool {
     core.keep_history()
 }
@@ -522,6 +542,9 @@ fn main() {
             saved_add,
             saved_open,
             saved_delete,
+            saved_rename,
+            get_memory_limit,
+            set_memory_limit,
             pick_path,
             status,
             set_lan,

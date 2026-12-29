@@ -350,10 +350,10 @@ async fn traffic_rules_and_extra_listeners() {
                 latency_ms: 200,
                 kbps: 0,
             }],
-            dns: vec![Dns {
-                host: "spoofed.invalid".into(),
-                address: "127.0.0.1".into(),
-            }],
+            dns: vec![
+                Dns { host: "spoofed.invalid".into(), address: "127.0.0.1".into(), delay_ms: 0, fail: false },
+                Dns { host: "down.invalid".into(), address: String::new(), delay_ms: 0, fail: true },
+            ],
             scripts: vec![Script {
                 pattern: "*/script".into(),
                 code: script.into(),
@@ -379,6 +379,8 @@ async fn traffic_rules_and_extra_listeners() {
             && out.ends_with("fake"),
         "{out}"
     );
+    let out = raw(proxy, get("http://down.invalid/x")).await;
+    assert!(out.starts_with("HTTP/1.1 502") && out.contains("simulated"), "{out}");
     let started = std::time::Instant::now();
     assert!(
         raw(proxy, get(&format!("http://spoofed.invalid:{plain}/slow")))

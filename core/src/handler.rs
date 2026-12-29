@@ -425,6 +425,11 @@ impl Handler {
             tokio::time::sleep(Duration::from_millis(rule.latency_ms.min(60_000))).await;
         }
 
+        // Checked per request: pooled connections and WebSockets never reach `dial`.
+        if rules.dns_rule(host).is_some_and(|d| d.fail) {
+            return self.fail(net::dns_failure(host).to_string()).into();
+        }
+
         if req
             .headers()
             .get(UPGRADE)

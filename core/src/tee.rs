@@ -22,6 +22,7 @@ struct Tee {
 impl Tee {
     fn finish(&mut self, error: Option<String>) {
         if let Some(done) = self.done.take() {
+            self.kept.shrink_to_fit(); // growth can leave up to half unused
             done(std::mem::take(&mut self.kept), self.size, error);
         }
     }

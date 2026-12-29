@@ -122,7 +122,14 @@ pub struct Throttle {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Dns {
     pub host: String,
+    /// Where to connect instead; empty keeps the real address.
+    #[serde(default)]
     pub address: String,
+    #[serde(default)]
+    pub delay_ms: u64,
+    /// Behave as if the name could not be resolved.
+    #[serde(default)]
+    pub fail: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -193,6 +200,12 @@ pub struct Breakpoint {
 }
 
 impl Rules {
+    /// The first switched-on DNS rule matching `host`.
+    pub fn dns_rule(&self, host: &str) -> Option<&Dns> {
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        self.dns.iter().filter(|_| self.active("dns")).find(|d| matches(&d.host, host))
+    }
+
     /// Whether a feature is switched on.
     pub fn active(&self, feature: &str) -> bool {
         !self.off.iter().any(|f| f == feature)

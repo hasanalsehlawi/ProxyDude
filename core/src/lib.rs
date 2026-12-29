@@ -113,6 +113,17 @@ pub struct Engine {
     _lock: fs::File,
 }
 
+/// Accepted range for the memory limit on captured traffic, in megabytes.
+const MEMORY_LIMITS: std::ops::RangeInclusive<u64> = 64..=16 * 1024;
+
+fn saved_limit(dir: &Path) -> u64 {
+    fs::read_to_string(dir.join("memory-limit"))
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .filter(|mb| MEMORY_LIMITS.contains(mb))
+        .unwrap_or(store::DEFAULT_LIMIT_MB)
+}
+
 /// Imported files may hold more requests than are kept from live traffic.
 const MAX_IMPORT: usize = 10_000;
 
@@ -266,6 +277,7 @@ impl Engine {
             warnings: warning.into_iter().collect(),
             _lock: lock,
         };
+        engine.shared.store.set_limit(saved_limit(dir));
         // A port taken by something else must not stop the proxy from starting.
         match engine.listen(&engine.rules()) {
             Ok(failed) => engine.warnings.extend(failed),
@@ -452,12 +464,16 @@ impl Engine {
         {
             return Err("targets must be http(s) URLs".into());
         }
-        if rules
-            .dns
-            .iter()
-            .any(|d| d.address.parse::<IpAddr>().is_err())
-        {
-            return Err("DNS override address must be an IP address".into());
+        for d in &rules.dns {
+            if !d.address.is_empty() && d.address.parse::<IpAddr>().is_err() {
+                return Err("DNS override address must be an IP address".into());
+            }
+            if d.address.is_empty() && d.delay_ms == 0 && !d.fail {
+                return Err("a DNS rule needs an IP address, a delay or a failure".into());
+            }
+            if d.delay_ms > 60_000 {
+                return Err("the DNS delay can be at most 60000 ms".into());
+            }
         }
         for (scope, pattern) in rules
             .mocks
@@ -654,6 +670,20 @@ impl Engine {
         Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
     }
 
+    /// Megabytes of bodies kept in memory before the oldest captures are dropped.
+    pub fn memory_limit(&self) -> u64 {
+        saved_limit(&self.dir)
+    }
+
+    pub fn set_memory_limit(&self, megabytes: u64) -> Result<(), String> {
+        if !MEMORY_LIMITS.contains(&megabytes) {
+            return Err("the memory limit must be between 64 MB and 16 GB".into());
+        }
+        write_private(&self.dir.join("memory-limit"), megabytes.to_string().as_bytes()).map_err(|e| e.to_string())?;
+        self.shared.store.set_limit(megabytes);
+        Ok(())
+    }
+
     /// Saves the traffic as a ProxyDude session, or as HAR for other tools.
     /// `ids` limits the export to those requests.
     /// Whether traffic is kept on disk between runs.
@@ -795,12 +825,17 @@ impl Engine {
         result.map_err(|e| e.to_string())
     }
 
-    /// "off", "on", or "overridden" when something changed the settings we made.
+    /// "off", "on", "overridden" when something changed the settings we made, or "bypassed"
+    /// when they are intact but the active connection (usually a VPN) does not use them.
     pub fn system_proxy_state(&self) -> &'static str {
-        match self.system_proxy() {
-            false => "off",
-            true if sysproxy::active(self.port()) => "on",
-            true => "overridden",
+        if !self.system_proxy() {
+            "off"
+        } else if !sysproxy::active(self.port()) {
+            "overridden"
+        } else if outbound_ip().is_some() && sysproxy::in_effect(self.port()) == Some(false) {
+            "bypassed"
+        } else {
+            "on"
         }
     }
 

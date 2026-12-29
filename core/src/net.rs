@@ -1,7 +1,7 @@
 //! Outbound connections: DNS overrides and the upstream (HTTP or SOCKS5) proxy.
 use crate::{
     Shared,
-    rules::{Rules, matches},
+    rules::Rules,
 };
 use hudsucker::hyper::{self, Uri, rt};
 use hyper_util::{
@@ -14,6 +14,7 @@ use std::{
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
+    time::Duration,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -50,7 +51,7 @@ pub fn is_local(ip: IpAddr) -> bool {
 /// owner's own rules sent it there.
 pub fn guard(rules: &Rules, host: &str, port: u16, stream: &TcpStream) -> io::Result<()> {
     let by_rule = !rules.upstream.is_empty()
-        || rules.active("dns") && rules.dns.iter().any(|d| matches(&d.host, host))
+        || rules.dns_rule(host).is_some_and(|d| !d.address.is_empty())
         || rules.active("mapRemote")
             && rules.map_remote.iter().filter_map(|r| r.target.parse::<Uri>().ok()).any(|t| {
                 let default = if t.scheme_str() == Some("http") { 80 } else { 443 };
@@ -110,15 +111,21 @@ async fn socks5(stream: &mut TcpStream, host: &str, port: u16) -> io::Result<()>
     Ok(())
 }
 
+pub fn dns_failure(host: &str) -> io::Error {
+    io::Error::other(format!("DNS lookup for {host} failed (simulated)"))
+}
+
 /// Opens a byte stream to `host:port`, honouring DNS overrides and the upstream proxy.
 pub async fn dial(rules: &Rules, host: &str, port: u16) -> io::Result<TcpStream> {
     let host = host.trim_start_matches('[').trim_end_matches(']');
-    let host = rules
-        .dns
-        .iter()
-        .filter(|_| rules.active("dns"))
-        .find(|d| matches(&d.host, host))
-        .map_or(host, |d| &d.address);
+    let rule = rules.dns_rule(host);
+    if let Some(rule) = rule {
+        tokio::time::sleep(Duration::from_millis(rule.delay_ms.min(60_000))).await;
+        if rule.fail {
+            return Err(dns_failure(host));
+        }
+    }
+    let host = rule.map(|d| d.address.as_str()).filter(|a| !a.is_empty()).unwrap_or(host);
     let Some((socks, proxy)) = upstream(rules)? else {
         return TcpStream::connect((host, port)).await;
     };
@@ -249,9 +256,14 @@ mod tests {
         assert!(guard(&Rules::default(), "rebind.example", port, &stream).is_err());
         assert!(is_local("::ffff:127.0.0.1".parse().unwrap()));
         let rules = Rules {
-            dns: vec![crate::rules::Dns { host: "rebind.example".into(), address: "127.0.0.1".into() }],
+            dns: vec![crate::rules::Dns { host: "rebind.example".into(), address: "127.0.0.1".into(), delay_ms: 0, fail: false }],
             ..Rules::default()
         };
         assert!(guard(&rules, "rebind.example", port, &stream).is_ok());
+        // A rule that only slows a name down must not open this Mac to it.
+        let mut slow = rules.clone();
+        slow.dns[0].address.clear();
+        slow.dns[0].delay_ms = 1;
+        assert!(guard(&slow, "rebind.example", port, &stream).is_err());
     }
 }
