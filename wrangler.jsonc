@@ -1,0 +1,8 @@
+// Website (docs/) on Cloudflare: npx wrangler deploy
+{
+  "name": "proxydude-site",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./docs" },
+  "workers_dev": false,
+  "routes": [{ "pattern": "proxydude.hasanalsehlawi.dev", "custom_domain": true }]
+}
