@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-cP1o9TwF2LOxUCjbgH3R8nxrGUDHwUIVrWqTYtUWD3I='; base-uri 'none'; form-action 'none'">
+<title>ProxyDude: free, open-source Proxyman alternative for macOS</title>
+<meta name="description" content="See, edit and replay every HTTP(S) request your Mac and devices make. A free, open-source Proxyman alternative for macOS.">
+<link rel="canonical" href="https://proxydude.hasanalsehlawi.dev/">
+<link rel="icon" href="logo.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ProxyDude: free, open-source Proxyman alternative">
+<meta property="og:description" content="See, edit and replay every HTTP(S) request your Mac and devices make.">
+<meta property="og:url" content="https://proxydude.hasanalsehlawi.dev/">
+<meta property="og:image" content="https://proxydude.hasanalsehlawi.dev/traffic.png">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+:root{color-scheme:dark;--bg:#0b0d12;--fg:#eef1f6;--muted:#98a2b3;--card:#141821;--line:#262c39;--a:#4f8cff;--b:#22d3ee;--ok:#34d399;--warn:#fbbf24;--bad:#f87171}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overflow-x:hidden}
+.glow{position:absolute;inset:0 0 auto;height:720px;z-index:-1;background:radial-gradient(600px 400px at 20% 10%,#4f8cff40,transparent 70%),radial-gradient(600px 400px at 80% 20%,#22d3ee30,transparent 70%)}
+main,footer{max-width:1040px;margin:0 auto;padding:0 20px}
+header{text-align:center;padding:48px 0 28px}
+header img{animation:float 4s ease-in-out infinite}
+@keyframes float{50%{transform:translateY(-8px)}}
+h1{font-size:clamp(2.2rem,6vw,4rem);line-height:1.1;margin:16px 0;letter-spacing:-.02em}
+h1 span{background:linear-gradient(90deg,var(--a),var(--b),var(--a));background-size:200%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 5s linear infinite}
+@keyframes shine{to{background-position:200%}}
+h2{font-size:1.8rem;margin:72px 0 16px;text-align:center}
+h3{margin:0 0 4px;font-size:1.05rem}p{margin:8px 0}a{color:var(--a)}
+.lead{font-size:1.2rem;color:var(--muted);max-width:620px;margin:0 auto}
+.actions{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin:24px 0 8px}
+.btn,button{font:inherit;cursor:pointer;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 16px;text-decoration:none;font-weight:600;transition:transform .15s,box-shadow .15s,border-color .15s}
+.btn:hover,button:hover{transform:translateY(-2px);border-color:var(--a)}
+.primary{background:linear-gradient(90deg,var(--a),var(--b));border:0;color:#06101f}
+.primary:hover{box-shadow:0 8px 30px #4f8cff66}
+small{color:var(--muted)}
+.app{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:0 30px 80px #0009}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid var(--line)}
+.bar button{padding:4px 12px;font-size:.85rem}
+.bar .dot{width:9px;height:9px;border-radius:50%;background:var(--ok);animation:pulse 1.5s infinite}
+@keyframes pulse{50%{opacity:.3}}
+button[aria-pressed=true]{background:var(--a);border-color:var(--a);color:#06101f}
+.panes{display:grid;grid-template-columns:1.2fr 1fr;height:340px}
+#rows{overflow:auto;border-right:1px solid var(--line)}
+.row{display:grid;grid-template-columns:56px 40px 1fr;gap:8px;width:100%;text-align:left;border:0;border-radius:0;background:none;padding:6px 12px;font:.8rem/1.6 ui-monospace,Menlo,monospace;animation:in .3s}
+.row:hover{transform:none;background:#4f8cff22}.row.on{background:#4f8cff44}
+.row span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@keyframes in{from{opacity:0;transform:translateY(6px)}}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+#detail{margin:0;padding:14px;overflow:auto;font:.8rem/1.7 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;transition:transform .2s,border-color .2s;background-image:radial-gradient(220px at var(--x,-200px) var(--y,-200px),#4f8cff2e,transparent)}
+.card:hover{transform:translateY(-4px);border-color:var(--a)}
+.card p{color:var(--muted)}
+.tabs{display:flex;gap:8px;justify-content:center;margin-bottom:16px}
+img{max-width:100%;height:auto;display:block;margin:0 auto}
+[hidden]{display:none!important}
+.shot{border:1px solid var(--line);border-radius:12px}
+pre.cmd{display:flex;gap:12px;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;overflow-x:auto}
+.center{text-align:center}
+.js .reveal{opacity:0;transform:translateY(24px);transition:.6s}.js .reveal.in{opacity:1;transform:none}
+footer{border-top:1px solid var(--line);margin-top:72px;padding-top:16px;padding-bottom:32px;color:var(--muted);text-align:center}
+@media (max-width:700px){.panes{grid-template-columns:1fr;height:auto}#rows{height:220px;border:0;border-bottom:1px solid var(--line)}#detail{height:220px}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}.js .reveal{opacity:1;transform:none}}
+</style>
+</head>
+<body>
+<div class="glow"></div>
+<main>
+<header>
+<img src="logo.png" width="96" height="96" alt="ProxyDude logo">
+<h1>See every request.<br><span>Change any of them.</span></h1>
+<p class="lead">ProxyDude is a free, open-source Proxyman alternative for macOS. See, edit and replay the HTTP(S) traffic of your Mac and devices.</p>
+<div class="actions">
+<a class="btn primary" href="https://github.com/hasanalsehlawi/ProxyDude/releases/latest">Download for macOS</a>
+<a class="btn" href="https://github.com/hasanalsehlawi/ProxyDude">View on GitHub</a>
+</div>
+<small>MIT licensed. Built with Rust and Tauri.</small>
+</header>
+
+<div class="app" role="group" aria-label="Interactive demo with made-up traffic">
+<div class="bar"><span class="dot"></span><strong>Try it</strong>
+<button id="pause" type="button" aria-pressed="false">Pause</button>
+<button id="repeat" type="button">Repeat</button>
+<button id="mock" type="button" aria-pressed="false">Mock the errors</button>
+<button id="clear" type="button">Clear</button></div>
+<div class="panes"><div id="rows"></div><pre id="detail">Turn on JavaScript to try the demo.</pre></div>
+</div>
+<p class="center"><small>A browser simulation with made-up traffic. Click a request to inspect it.</small></p>
+
+<h2 class="reveal">Everything you need to debug</h2>
+<div class="grid reveal"><div class="card"><h3>🔍 Capture</h3><p>HTTP/1.1, HTTP/2 and WebSocket traffic grouped by app and domain, with search and filters.</p></div><div class="card"><h3>🌳 Inspect</h3><p>JSON and XML tree, image preview, hex view, GraphQL and Protobuf/gRPC views.</p></div><div class="card"><h3>✏️ Change</h3><p>Breakpoints, map local, map remote, mocks, block and allow lists, JavaScript scripts.</p></div><div class="card"><h3>🔁 Replay</h3><p>Composer, repeat, diff, and copy as cURL, fetch or Python.</p></div><div class="card"><h3>📱 Devices</h3><p>Guided setup for iPhone, iPad, iOS Simulator and Android.</p></div><div class="card"><h3>📦 Sessions</h3><p>HAR import and export. Opens Charles and Proxyman session files.</p></div></div>
+
+<h2 class="reveal">The real app</h2>
+<div class="reveal">
+<div class="tabs">
+<button type="button" data-shot="s1" aria-pressed="true">Traffic</button>
+<button type="button" data-shot="s2" aria-pressed="false">Inspector</button>
+<button type="button" data-shot="s3" aria-pressed="false">Rules</button>
+</div>
+<img class="shot" id="s1" src="demo.gif" alt="ProxyDude capturing requests">
+<img class="shot" id="s2" src="inspector.png" alt="Inspector with JSON tree" hidden>
+<img class="shot" id="s3" src="rules.png" alt="Rules screen" hidden>
+</div>
+
+<h2 class="reveal">Install in one line</h2>
+<pre class="cmd reveal"><code id="brew">brew install --cask hasanalsehlawi/proxydude/proxydude</code><button id="copy" type="button">Copy</button></pre>
+<p class="center reveal">Or download the DMG from <a href="https://github.com/hasanalsehlawi/ProxyDude/releases/latest">Releases</a>. The app is not notarized, so macOS blocks the first launch: right-click it and choose Open. On macOS 15 and later, use System Settings, Privacy &amp; Security, Open Anyway.</p>
+</main>
+<footer><a href="https://github.com/hasanalsehlawi/ProxyDude">Source</a> · <a href="https://github.com/hasanalsehlawi/ProxyDude/issues">Issues</a> · <a href="https://github.com/hasanalsehlawi/ProxyDude/blob/main/LICENSE">MIT License</a></footer>
+<script>
+const $=s=>document.querySelector(s),$$=s=>document.querySelectorAll(s);
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const samples=[
+['GET',200,'api.example.com/v1/products',{items:[{id:1042,name:'Trail Runner',price:89}]}],
+['POST',200,'auth.example.com/oauth/token',{token_type:'Bearer',expires_in:3600}],
+['GET',304,'cdn.example.com/img/hero.webp',null],
+['POST',201,'api.example.com/v1/cart/items',{id:7,quantity:1}],
+['GET',404,'api.example.com/v1/orders/9981',{error:'order not found'}],
+['POST',500,'api.example.com/v1/checkout',{error:'payment service down'}],
+['PUT',200,'api.example.com/v1/users/me/settings',{theme:'dark'}],
+['GET',200,'api.example.com/v1/notifications',{unread:3}]];
+const rows=$('#rows'),detail=$('#detail');let n=0,picked=null,paused=false,mock=false;
+const tone=c=>c<300?'ok':c<400?'warn':'bad';
+function show(row){picked=row;rows.querySelectorAll('.on').forEach(r=>r.classList.remove('on'));row.classList.add('on');
+ const [m,c,u,b]=row.data;detail.textContent=`${m} https://${u}\nStatus: ${c}${row.mocked?'  (mocked)':''}\n\n${b?JSON.stringify(b,null,2):'(empty body)'}`}
+function add(data,mocked){let [m,c,u,b]=data;
+ if(mock&&c>=400){c=200;b={ok:true,note:'served by ProxyDude mock'};mocked=true}
+ const row=document.createElement('button');row.className='row';row.type='button';row.data=[m,c,u,b];row.mocked=mocked;
+ for(const [text,cls] of [[m,''],[c,tone(c)],[u,'']]){const s=document.createElement('span');s.textContent=text;s.className=cls;row.append(s)}
+ row.onclick=()=>show(row);rows.append(row);while(rows.children.length>40)rows.firstChild.remove();
+ rows.scrollTop=rows.scrollHeight;return row}
+for(;n<5;n++)add(samples[n]);show(rows.children[0]);
+let visible=true;new IntersectionObserver(([e])=>visible=e.isIntersecting).observe($('.app'));
+if(!calm)setInterval(()=>{if(!paused&&visible&&!rows.matches(':hover'))add(samples[n++%samples.length])},1400);
+$('#pause').onclick=e=>{paused=!paused;e.target.setAttribute('aria-pressed',paused);e.target.textContent=paused?'Resume':'Pause'};
+$('#mock').onclick=e=>{mock=!mock;e.target.setAttribute('aria-pressed',mock);if(mock)show(add(samples[5]))};
+$('#repeat').onclick=()=>{if(picked)show(add(picked.data,picked.mocked))};
+$('#clear').onclick=()=>{rows.replaceChildren();picked=null;detail.textContent='Waiting for traffic. Press Repeat or Resume.'};
+$$('[data-shot]').forEach(b=>b.onclick=()=>{$$('[data-shot]').forEach(o=>o.setAttribute('aria-pressed',o===b));
+ $$('.shot').forEach(i=>i.hidden=i.id!==b.dataset.shot)});
+$('#copy').onclick=async e=>{try{await navigator.clipboard.writeText($('#brew').textContent);e.target.textContent='Copied'}catch{e.target.textContent='Select and copy'}
+ setTimeout(()=>e.target.textContent='Copy',1600)};
+$$('.card').forEach(c=>c.onpointermove=e=>{const r=c.getBoundingClientRect();c.style.setProperty('--x',e.clientX-r.left+'px');c.style.setProperty('--y',e.clientY-r.top+'px')});
+document.documentElement.classList.add('js');
+const io=new IntersectionObserver(es=>es.forEach(e=>e.isIntersecting&&e.target.classList.add('in')));
+$$('.reveal').forEach(el=>io.observe(el));
+</script>
+</body>
+</html>
