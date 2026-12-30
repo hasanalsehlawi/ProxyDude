@@ -4,15 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-cP1o9TwF2LOxUCjbgH3R8nxrGUDHwUIVrWqTYtUWD3I='; base-uri 'none'; form-action 'none'">
-<title>ProxyDude: free, open-source Proxyman alternative for macOS</title>
-<meta name="description" content="See, edit and replay every HTTP(S) request your Mac and devices make. A free, open-source Proxyman alternative for macOS.">
+<title>ProxyDude: free Proxyman alternative for Mac (HTTP debugging proxy)</title>
+<meta name="description" content="Free, open-source HTTP/HTTPS debugging proxy for macOS. Inspect, edit and replay traffic from your Mac, iPhone and Android. A Proxyman and Charles alternative.">
 <link rel="canonical" href="https://proxydude.hasanalsehlawi.dev/">
 <link rel="icon" href="logo.png">
+<link rel="apple-touch-icon" href="logo.png">
+<meta name="theme-color" content="#0b0d12">
 <meta property="og:type" content="website">
+<meta property="og:site_name" content="ProxyDude">
 <meta property="og:title" content="ProxyDude: free, open-source Proxyman alternative">
 <meta property="og:description" content="See, edit and replay every HTTP(S) request your Mac and devices make.">
 <meta property="og:url" content="https://proxydude.hasanalsehlawi.dev/">
 <meta property="og:image" content="https://proxydude.hasanalsehlawi.dev/traffic.png">
+<meta property="og:image:alt" content="ProxyDude traffic list">
 <meta name="twitter:card" content="summary_large_image">
 <style>
 :root{color-scheme:dark;--bg:#0b0d12;--fg:#eef1f6;--muted:#98a2b3;--card:#141821;--line:#262c39;--a:#4f8cff;--b:#22d3ee;--ok:#34d399;--warn:#fbbf24;--bad:#f87171}
@@ -35,6 +39,7 @@ h3{margin:0 0 4px;font-size:1.05rem}p{margin:8px 0}a{color:var(--a)}
 .primary{background:linear-gradient(90deg,var(--a),var(--b));border:0;color:#06101f}
 .primary:hover{box-shadow:0 8px 30px #4f8cff66}
 small{color:var(--muted)}
+.kicker{display:block;font-size:1rem;font-weight:600;letter-spacing:0;margin-bottom:8px}
 .app{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:0 30px 80px #0009}
 .bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid var(--line)}
 .bar button{padding:4px 12px;font-size:.85rem}
@@ -64,13 +69,14 @@ footer{border-top:1px solid var(--line);margin-top:72px;padding-top:16px;padding
 @media (max-width:700px){.panes{grid-template-columns:1fr;height:auto}#rows{height:220px;border:0;border-bottom:1px solid var(--line)}#detail{height:220px}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}.js .reveal{opacity:1;transform:none}}
 </style>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "ProxyDude", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS", "description": "Free, open-source HTTP and HTTPS debugging proxy for macOS. A Proxyman alternative.", "url": "https://proxydude.hasanalsehlawi.dev/", "downloadUrl": "https://github.com/hasanalsehlawi/ProxyDude/releases/latest", "image": "https://proxydude.hasanalsehlawi.dev/logo.png", "screenshot": "https://proxydude.hasanalsehlawi.dev/traffic.png", "license": "https://github.com/hasanalsehlawi/ProxyDude/blob/main/LICENSE", "sameAs": "https://github.com/hasanalsehlawi/ProxyDude", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
 </head>
 <body>
 <div class="glow"></div>
 <main>
 <header>
 <img src="logo.png" width="96" height="96" alt="ProxyDude logo">
-<h1>See every request.<br><span>Change any of them.</span></h1>
+<h1><small class="kicker">Free HTTP debugging proxy for macOS</small>See every request.<br><span>Change any of them.</span></h1>
 <p class="lead">ProxyDude is a free, open-source Proxyman alternative for macOS. See, edit and replay the HTTP(S) traffic of your Mac and devices.</p>
 <div class="actions">
 <a class="btn primary" href="https://github.com/hasanalsehlawi/ProxyDude/releases/latest">Download for macOS</a>
@@ -103,6 +109,9 @@ footer{border-top:1px solid var(--line);margin-top:72px;padding-top:16px;padding
 <img class="shot" id="s2" src="inspector.png" alt="Inspector with JSON tree" hidden>
 <img class="shot" id="s3" src="rules.png" alt="Rules screen" hidden>
 </div>
+
+<h2 class="reveal">Questions</h2>
+<div class="grid reveal"><div class="card"><h3>Is ProxyDude free?</h3><p>Yes. It is free and open source under the MIT license.</p></div><div class="card"><h3>Is it an alternative to Proxyman and Charles?</h3><p>Yes. It captures, inspects, edits and replays HTTP(S) traffic, and opens Proxyman (.proxymanlogv2) and Charles (.chlz, .chlsj) session files.</p></div><div class="card"><h3>Can it debug iPhone and Android traffic?</h3><p>Yes. A guided setup covers iPhone, iPad, iOS Simulator and Android.</p></div><div class="card"><h3>Does it decrypt HTTPS?</h3><p>Yes, for the hosts you add to the SSL proxying list, once the client trusts the ProxyDude certificate. Other HTTPS traffic is tunnelled untouched.</p></div><div class="card"><h3>Does it run on Windows or Linux?</h3><p>No. ProxyDude is a macOS app.</p></div></div>
 
 <h2 class="reveal">Install in one line</h2>
 <pre class="cmd reveal"><code id="brew">brew install --cask hasanalsehlawi/proxydude/proxydude</code><button id="copy" type="button">Copy</button></pre>
